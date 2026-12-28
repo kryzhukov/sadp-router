@@ -69,8 +69,8 @@ func TestSplitTargets(t *testing.T) {
 	}
 }
 
-func TestRouterBasicAuth(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func TestRouterLoginSession(t *testing.T) {
+	ndm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			w.Header().Set("WWW-Authenticate", `x-ndw2-interactive realm="Keenetic Giga" challenge="abc"`)
 			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "cookie-value"})
@@ -91,34 +91,52 @@ func TestRouterBasicAuth(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
-	defer srv.Close()
+	defer ndm.Close()
 
-	h := routerBasicAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s := &server{auth: ndmauth.New(ndm.URL), sessions: newSessionStore(), authMode: "router"}
+	h := routerSessionAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok"))
-	}), ndmauth.New(srv.URL))
+	}), s.sessions)
 
 	for _, tc := range []struct {
 		name string
-		user string
-		pass string
+		body string
 		want int
 	}{
-		{"missing", "", "", http.StatusUnauthorized},
-		{"bad", "admin", "wrong", http.StatusUnauthorized},
-		{"good", "admin", "secret", http.StatusOK},
+		{"missing", `{}`, http.StatusBadRequest},
+		{"bad", `{"login":"admin","password":"wrong"}`, http.StatusUnauthorized},
+		{"good", `{"login":"admin","password":"secret"}`, http.StatusOK},
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		if tc.user != "" || tc.pass != "" {
-			req.SetBasicAuth(tc.user, tc.pass)
-		}
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		req := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(tc.body))
+		s.apiLogin(rec, req)
 		if rec.Code != tc.want {
-			t.Fatalf("%s: code %d, want %d", tc.name, rec.Code, tc.want)
+			t.Fatalf("%s: login status %d, want %d", tc.name, rec.Code, tc.want)
 		}
-		if tc.want == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") == "" {
-			t.Fatalf("%s: missing challenge", tc.name)
+		if tc.want == http.StatusOK {
+			cookies := rec.Result().Cookies()
+			if len(cookies) != 1 || cookies[0].Name != "sadp_session" || cookies[0].Value == "" {
+				t.Fatalf("login did not set a session cookie: %#v", cookies)
+			}
+			req = httptest.NewRequest(http.MethodGet, "/api/devices", nil)
+			req.AddCookie(cookies[0])
+			rec = httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("session request status %d, want 200", rec.Code)
+			}
 		}
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/devices", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated API status %d, want 401", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("public index status %d, want 200", rec.Code)
 	}
 }
 

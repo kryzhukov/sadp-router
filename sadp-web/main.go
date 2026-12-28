@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"embed"
+	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -16,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,11 +30,58 @@ import (
 //go:embed web/index.html
 var webAssets embed.FS
 
-var version = "0.5.0"
+var version = "0.5.1"
 
 type server struct {
 	scanner *sadp.Scanner
 	started time.Time
+
+	auth     *ndmauth.Validator
+	authMode string
+	sessions *sessionStore
+}
+
+// sessionStore keeps short-lived Web UI sessions after a successful NDM login.
+// Tokens are random and never derived from the password.
+type sessionStore struct {
+	mu       sync.Mutex
+	sessions map[string]time.Time
+}
+
+func newSessionStore() *sessionStore {
+	return &sessionStore{sessions: make(map[string]time.Time)}
+}
+
+func (s *sessionStore) issue() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	token := base64.RawURLEncoding.EncodeToString(b)
+	s.mu.Lock()
+	s.sessions[token] = time.Now().Add(12 * time.Hour)
+	s.mu.Unlock()
+	return token
+}
+
+func (s *sessionStore) valid(token string) bool {
+	if token == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	exp, ok := s.sessions[token]
+	if !ok || !time.Now().Before(exp) {
+		delete(s.sessions, token)
+		return false
+	}
+	return true
+}
+
+func (s *sessionStore) revoke(token string) {
+	s.mu.Lock()
+	delete(s.sessions, token)
+	s.mu.Unlock()
 }
 
 func main() {
@@ -66,7 +116,7 @@ func main() {
 		Debug:       *debug,
 		Targets:     splitTargets(*target),
 	})
-	srv := &server{scanner: sc, started: time.Now()}
+	srv := &server{scanner: sc, started: time.Now(), sessions: newSessionStore()}
 	if strings.TrimSpace(*cli) != "" {
 		if err := srv.runCLI(*cli); err != nil {
 			log.Fatal(err)
@@ -79,6 +129,10 @@ func main() {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintln(w, "ok")
 	})
+	mux.HandleFunc("GET /api/auth", srv.apiAuth)
+	mux.HandleFunc("POST /api/login", srv.apiLogin)
+	mux.HandleFunc("POST /api/logout", srv.apiLogout)
+	mux.HandleFunc("GET /api/session", srv.apiSession)
 	mux.HandleFunc("GET /api/status", srv.apiStatus)
 	mux.HandleFunc("GET /api/devices", srv.apiDevices)
 	mux.HandleFunc("POST /api/scan", srv.apiScan)
@@ -90,14 +144,19 @@ func main() {
 
 	handler := http.Handler(mux)
 	if *auth == "router" {
-		handler = routerBasicAuth(handler, ndmauth.New(*authURL))
-		log.Printf("auth: Keenetic CLI users via %s", *authURL)
+		srv.auth = ndmauth.New(*authURL)
+		srv.authMode = "router"
+		handler = routerSessionAuth(handler, srv.sessions)
+		log.Printf("auth: Keenetic Web Panel users via %s", *authURL)
 	} else if *auth != "" {
 		user, pass, ok := strings.Cut(*auth, ":")
 		if !ok || user == "" {
 			log.Fatal("auth must be user:password or router")
 		}
+		srv.authMode = "basic"
 		handler = basicAuth(handler, user, pass)
+	} else {
+		srv.authMode = "none"
 	}
 	handler = logging(securityHeaders(handler))
 
@@ -105,8 +164,8 @@ func main() {
 		Addr:              *listen,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		ReadTimeout:       10 * time.Minute,
+		WriteTimeout:      30 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -152,6 +211,68 @@ func (s *server) index(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write(b)
+}
+
+func (s *server) apiAuth(w http.ResponseWriter, r *http.Request) {
+	mode := s.authMode
+	if mode == "" {
+		mode = "none"
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"mode": mode})
+}
+
+func (s *server) apiLogin(w http.ResponseWriter, r *http.Request) {
+	if s.auth == nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "login is disabled"})
+		return
+	}
+	if r.Method != http.MethodPost {
+		s.writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+		return
+	}
+	var req struct {
+		Login    string `json:"login"`
+		Password string `json:"password"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	if err := dec.Decode(&req); err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if req.Login == "" || req.Password == "" {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "введите логин и пароль"})
+		return
+	}
+	if !s.auth.Check(req.Login, req.Password) {
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "неверный логин или пароль Keenetic Web Panel (нужен пользователь с тегом http; root SSH не подходит)"})
+		return
+	}
+	token := s.sessions.issue()
+	if token == "" {
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot create session"})
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "sadp_session",
+		Value:    token,
+		Path:     "/",
+		MaxAge:   12 * 60 * 60,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	s.writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *server) apiLogout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie("sadp_session"); err == nil {
+		s.sessions.revoke(c.Value)
+	}
+	http.SetCookie(w, &http.Cookie{Name: "sadp_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	s.writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *server) apiSession(w http.ResponseWriter, r *http.Request) {
+	s.writeJSON(w, http.StatusOK, map[string]bool{"authenticated": true})
 }
 
 func (s *server) apiStatus(w http.ResponseWriter, r *http.Request) {
@@ -263,6 +384,10 @@ func securityHeaders(next http.Handler) http.Handler {
 
 func basicAuth(next http.Handler, user, pass string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		u, p, ok := r.BasicAuth()
 		userOK := subtle.ConstantTimeCompare([]byte(u), []byte(user)) == 1
 		passOK := subtle.ConstantTimeCompare([]byte(p), []byte(pass)) == 1
@@ -274,17 +399,29 @@ func basicAuth(next http.Handler, user, pass string) http.Handler {
 	})
 }
 
-// routerBasicAuth accepts the same usernames and passwords as the router's CLI
-// and Web Panel. Credentials are verified through the local NDM auth service;
-// this process never stores the password.
-func routerBasicAuth(next http.Handler, v *ndmauth.Validator) http.Handler {
+// routerSessionAuth protects the Web UI with an NDM login form instead of a
+// browser Basic Auth prompt. The page and login endpoints stay public; every
+// other route needs a valid session cookie.
+func routerSessionAuth(next http.Handler, sessions *sessionStore) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u, p, ok := r.BasicAuth()
-		if !ok || u == "" || !v.Check(u, p) {
-			challenge(w)
+		switch r.URL.Path {
+		case "/", "/healthz", "/api/auth", "/api/login", "/api/logout":
+			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+		if c, err := r.Cookie("sadp_session"); err == nil && sessions.valid(c.Value) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"authentication required"}
+`))
+			return
+		}
+		challenge(w)
 	})
 }
 

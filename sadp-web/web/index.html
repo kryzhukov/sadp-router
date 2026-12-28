@@ -139,6 +139,16 @@
   .dialog-foot{display:flex;justify-content:flex-end;gap:10px;padding:14px 22px 20px;border-top:1px solid var(--line)}
   .result{border:1px solid var(--line2);border-radius:11px;padding:11px 13px;font-size:12px;line-height:1.5;word-break:break-word}
   .result.ok{border-color:rgba(104,211,145,.45);background:rgba(104,211,145,.08)}
+  #loginPanel{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(3,10,13,.88);backdrop-filter:blur(6px);padding:20px}
+  .login-card{width:min(430px,100%);background:linear-gradient(180deg,#142932,#0d1a20);border:1px solid var(--line2);border-radius:18px;padding:26px;box-shadow:0 30px 90px rgba(0,0,0,.65)}
+  .login-card h2{margin:0 0 6px;font-size:19px}
+  .login-card p{margin:0 0 18px;font-size:12px;line-height:1.55;color:var(--muted)}
+  .login-card label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted);margin-bottom:12px}
+  .login-card input{width:100%;background:#0b171c;border:1px solid var(--line2);border-radius:10px;padding:11px 12px;color:var(--text);font:inherit}
+  .login-card input:focus{border-color:var(--cyan2);outline:none}
+  .login-card .primary{width:100%}
+  #loginError{margin-top:12px;font-size:12px;line-height:1.45;color:#ffc7c7;word-break:break-word}
+  #loginError.ok{color:var(--ok)}
   .result.bad{border-color:rgba(255,107,107,.45);background:rgba(255,107,107,.08)}
   .hidden{display:none !important}
   @media (max-width:620px){.form-grid{grid-template-columns:1fr}.dialog-body{padding:16px}}
@@ -147,6 +157,16 @@
 </style>
 </head>
 <body>
+<div id="loginPanel" class="hidden">
+  <form id="loginForm" class="login-card" autocomplete="on">
+    <h2>Вход в SADP Router</h2>
+    <p>Используйте учётную запись Keenetic Web Panel / CLI с тегом <b>http</b>. Логин и пароль root SSH может не подойти: NDM проверяет только пользователей Web Panel.</p>
+    <label>Логин<input id="loginUser" name="login" autocomplete="username" autocapitalize="none"></label>
+    <label>Пароль<input id="loginPass" name="password" type="password" autocomplete="current-password"></label>
+    <button class="primary" id="loginBtn" type="submit">Войти</button>
+    <div id="loginError" class="hidden"></div>
+  </form>
+</div>
 <div class="wrap">
   <header>
     <div class="brand">
@@ -300,6 +320,58 @@ let activeDevice = null;
 let activeMacs = [];
 let selected = new Set();
 
+function showLogin(msg){
+  $("loginPanel").classList.remove("hidden");
+  const box = $("loginError");
+  if (msg){ box.textContent = msg; box.classList.remove("hidden"); box.classList.remove("ok"); }
+}
+function hideLogin(){
+  $("loginPanel").classList.add("hidden");
+  $("loginError").classList.add("hidden");
+}
+async function checkAuth(){
+  try{
+    const r = await fetch("/api/auth", {cache:"no-store"});
+    if (!r.ok) return true; // Basic Auth is handled by the browser prompt.
+    const a = await r.json();
+    if (a.mode !== "router") return true;
+    const s = await fetch("/api/session", {cache:"no-store"});
+    if (s.ok) return true;
+    showLogin("");
+    return false;
+  }catch(e){
+    return true;
+  }
+}
+function authRequired(r){
+  if (r.status !== 401) return false;
+  showLogin("Сессия истекла — войдите снова.");
+  return true;
+}
+$("loginForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const err = $("loginError");
+  err.classList.add("hidden");
+  $("loginBtn").disabled = true;
+  try{
+    const r = await fetch("/api/login", {
+      method:"POST", cache:"no-store",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({login:$("loginUser").value.trim(), password:$("loginPass").value})
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+    $("loginPass").value = "";
+    hideLogin();
+    await refresh();
+    if (!lastScanStarted) startScan();
+  }catch(e){
+    err.textContent = e.message || "Не удалось войти";
+    err.classList.remove("hidden");
+  }finally{
+    $("loginBtn").disabled = false;
+  }
+});
 function esc(v){
   return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 }
@@ -514,6 +586,7 @@ async function submitAction(ev){
       fd.set("confirm", $("actionConfirm").checked ? "CONFIRM" : "");
       fd.set("firmware", $("fwFile").files[0]);
       const r = await fetch("/api/device/upgrade", {method:"POST", body:fd});
+      if (authRequired(r)) return;
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
       if (!data.ok) throw new Error(data.error || "устройство отклонило прошивку");
@@ -524,6 +597,7 @@ async function submitAction(ev){
     const r = await fetch("/api/device/action", {
       method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)
     });
+    if (authRequired(r)) return;
     const data = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
     const rows = data.results || [];
@@ -579,6 +653,7 @@ async function refresh(){
   clearTimeout(polling);
   try{
     const r = await fetch("/api/devices", {cache:"no-store"});
+    if (authRequired(r)) return;
     if (!r.ok) throw new Error("HTTP " + r.status);
     const data = await r.json();
     render(data);
@@ -598,6 +673,7 @@ async function startScan(){
   try{
     const seconds = Number($("duration").value);
     const r = await fetch("/api/scan", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({seconds})});
+    if (authRequired(r)) return;
     if (r.status === 409){ await refresh(); return; }
     if (!r.ok) throw new Error("HTTP " + r.status);
     lastScanStarted = Date.now();
@@ -609,8 +685,11 @@ async function startScan(){
 }
 
 $("scanBtn").addEventListener("click", startScan);
-refresh();
-setTimeout(() => { if (!lastScanStarted) startScan(); }, 250);
+checkAuth().then((ok) => {
+  if (!ok) return;
+  refresh();
+  setTimeout(() => { if (!lastScanStarted) startScan(); }, 250);
+});
 </script>
 </body>
 </html>

@@ -39,9 +39,17 @@
   секретов (пароль устройства, код сброса или ответы); они не сохраняются.
   Во время команды скан блокируется.
 - Web UI встроен в бинарник; внешние CDN, шрифты и JS не используются.
-- Авторизация учётными записями Keenetic CLI/Web Panel: `-auth router`.
-  Пароль проверяется локальным NDM `/auth` и не сохраняется; подходит любой
-  пользователь с тегом `http`. Есть статический fallback `-auth user:pass`.
+- Авторизация учётными записями Keenetic Web Panel/CLI: `-auth router`.
+  Форма входа (демонстрационный скриншот):
+
+  ![Форма входа в SADP Router](docs/login.png)
+
+  Вход — форма в самом Web UI, без браузерного Basic Auth. NDM `/auth`
+  проверяет логин и пароль; подходит пользователь с тегом `http` (обычно
+  `admin` из Web Panel). Пароль не сохраняется, сессия — случайный токен в
+  cookie на 12 часов. Если пароль root SSH не подходит — это ожидаемо, root
+  не является пользователем Web Panel. Есть статический fallback
+  `-auth user:pass`.
 - Работает на роутере с несколькими интерфейсами; по умолчанию сканируются
   **все** up-интерфейсы с IPv4, включая публичные адреса, VPN и дополнительные
   alias. `-private-only` оставляет только RFC1918 и `192.0.0.0/24`.
@@ -52,17 +60,17 @@
 
 ## Готовые файлы
 
-Все файлы лежат в [`dist`](dist) (сборка версии `0.5.0`):
+Все файлы лежат в [`dist`](dist) (сборка версии `0.5.1`):
 
 | Файл | Что это |
 |---|---|
 | `sadp-web-linux-arm64` | статический ELF для `aarch64`, ~6.1 МБ |
 | `sadp-web-linux-mipsle` | статический ELF MIPS32 little-endian (softfloat), ~6.9 МБ |
-| `sadp-web_0.5.0_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
-| `sadp-web_0.5.0_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
-| `sadp-web_0.5.0_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
-| `sadp-web-entware-0.5.0.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
-| `sadp-web-0.5.0-src.tar.gz` | исходники и документация |
+| `sadp-web_0.5.1_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
+| `sadp-web_0.5.1_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
+| `sadp-web_0.5.1_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
+| `sadp-web-entware-0.5.1.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
+| `sadp-web-0.5.1-src.tar.gz` | исходники и документация |
 | `SHA256SUMS` | контрольные суммы |
 
 Почему два mipsel-пакета: один и тот же softfloat-бинарник подходит и для
@@ -80,7 +88,7 @@ uname -m
 opkg print-architecture | grep -E 'aarch64|mipsel'
 ```
 
-- `aarch64` → `sadp-web_0.5.0_aarch64-3.10.ipk`
+- `aarch64` → `sadp-web_0.5.1_aarch64-3.10.ipk`
 - `mipsel` → `mipsel-3.4` или `mipselsf-3.4` (смотрите вывод `opkg`)
 
 ### 2. Установить через opkg
@@ -88,7 +96,7 @@ opkg print-architecture | grep -E 'aarch64|mipsel'
 Скопируйте нужный `.ipk` на роутер, например в `/tmp`:
 
 ```sh
-opkg install /tmp/sadp-web_0.5.0_aarch64-3.10.ipk
+opkg install /tmp/sadp-web_0.5.1_aarch64-3.10.ipk
 /opt/etc/init.d/S99sadp-web start
 ```
 
@@ -96,8 +104,8 @@ opkg install /tmp/sadp-web_0.5.0_aarch64-3.10.ipk
 
 ```sh
 /opt/etc/init.d/S99sadp-web status
-# пакет по умолчанию включает -auth router, поэтому healthz тоже закрыт:
-curl -u admin http://127.0.0.1:8088/healthz
+# healthz — открытая проверка жизни процесса; данные API закрыты логином:
+curl http://127.0.0.1:8088/healthz
 ```
 
 `curl` спросит пароль пользователя Keenetic. Если авторизация не нужна,
@@ -115,7 +123,7 @@ http://<LAN-IP-роутера>:8088/
 
 ```sh
 mkdir -p /tmp/sadp-web
-tar -xzf sadp-web-entware-0.5.0.tar.gz -C /tmp/sadp-web --strip-components=1
+tar -xzf sadp-web-entware-0.5.1.tar.gz -C /tmp/sadp-web --strip-components=1
 cd /tmp/sadp-web
 sh install.sh
 ```
@@ -194,7 +202,10 @@ SADP_WEB_ARGS="-listen 0.0.0.0:8088 -debug"
 ## Web UI и API
 
 - `GET /` — страница.
-- `GET /healthz` — `ok` (при `-auth router` тоже требует Basic Auth).
+- `GET /healthz` — `ok`; не требует входа и не содержит данных.
+- `GET /api/auth` — режим входа (`router`, `basic`, `none`).
+- `POST /api/login` — вход: `{"login":"...","password":"..."}`; при успехе
+  ставит cookie `sadp_session` (12 часов). `POST /api/logout` завершает сессию.
 - `GET /api/devices` — текущее состояние, устройства, интерфейсы, статистика.
 - `POST /api/scan` — запуск скана; тело `{"seconds":6}` необязательно.
   Повторный запуск во время скана возвращает `409`.
@@ -263,11 +274,11 @@ make packages
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.0' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.1' \
   -o dist/sadp-web-linux-arm64 .
 
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.0' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.1' \
   -o dist/sadp-web-linux-mipsle .
 ```
 
@@ -341,6 +352,10 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
 - `-auth router` проверяет логин и пароль через локальный NDM `/auth`; это те
   же учётные записи, что у CLI и Web Panel Keenetic. Пароль не пишется в лог и
   не хранится, в кэше только SHA-256 от пары логин/пароль на 2 минуты.
+- Для `router`-входа Web UI показывает форму, а не браузерный Basic Auth.
+  Нужен пользователь Web Panel с тегом `http`; `root`/SSH-пароль NDM не
+  принимает. Сессия — случайный токен, не пароль; cookie только для этого
+  origin и HttpOnly.
 - HTTP Basic Auth без TLS защищает только от случайного доступа в LAN; для
   доступа извне используйте VPN, а не проброс порта.
 

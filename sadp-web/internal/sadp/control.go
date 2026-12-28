@@ -251,7 +251,7 @@ func (s *Scanner) UpdateNetwork(ctx context.Context, dev Device, password string
 	if err != nil {
 		return nil, err
 	}
-	return s.Execute(ctx, dev, buildUpdate(uuid, dev.MAC, value, salted, r), uuid, 8*time.Second)
+	return s.Execute(ctx, dev, buildUpdate(uuid, dev.MAC, value, salted, r), uuid, 18*time.Second)
 }
 
 func (s *Scanner) Activate(ctx context.Context, dev Device, password string) (*CommandReply, error) {
@@ -263,7 +263,7 @@ func (s *Scanner) Activate(ctx context.Context, dev Device, password string) (*C
 		return nil, err
 	}
 	exUUID := operationUUID(dev)
-	ex, err := s.Execute(ctx, dev, buildExchangeCode(exUUID, dev.MAC, session.publicB64), exUUID, 8*time.Second)
+	ex, err := s.Execute(ctx, dev, buildExchangeCode(exUUID, dev.MAC, session.publicB64), exUUID, 18*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("exchangecode: %w", err)
 	}
@@ -279,7 +279,7 @@ func (s *Scanner) Activate(ctx context.Context, dev Device, password string) (*C
 		return ex, err
 	}
 	uuid := operationUUID(dev)
-	return s.Execute(ctx, dev, buildActivate(uuid, dev.MAC, enc), uuid, 8*time.Second)
+	return s.Execute(ctx, dev, buildActivate(uuid, dev.MAC, enc), uuid, 18*time.Second)
 }
 
 func (s *Scanner) ResetByCode(ctx context.Context, dev Device, code, newPassword string) (*CommandReply, error) {
@@ -293,7 +293,7 @@ func (s *Scanner) ResetByCode(ctx context.Context, dev Device, code, newPassword
 			return nil, err
 		}
 		exUUID := operationUUID(dev)
-		ex, err := s.Execute(ctx, dev, buildExchangeCode(exUUID, dev.MAC, session.publicB64), exUUID, 8*time.Second)
+		ex, err := s.Execute(ctx, dev, buildExchangeCode(exUUID, dev.MAC, session.publicB64), exUUID, 18*time.Second)
 		if err != nil {
 			return nil, fmt.Errorf("exchangecode: %w", err)
 		}
@@ -314,7 +314,7 @@ func (s *Scanner) ResetByCode(ctx context.Context, dev Device, code, newPassword
 		}
 	}
 	uuid := operationUUID(dev)
-	return s.Execute(ctx, dev, buildResetByCode(uuid, dev.MAC, code, encPassword), uuid, 8*time.Second)
+	return s.Execute(ctx, dev, buildResetByCode(uuid, dev.MAC, code, encPassword), uuid, 18*time.Second)
 }
 
 type QuestionAnswer struct {
@@ -348,7 +348,7 @@ func (s *Scanner) ResetByQuestions(ctx context.Context, dev Device, newPassword 
 		return nil, err
 	}
 	exUUID := operationUUID(dev)
-	ex, err := s.Execute(ctx, dev, buildExchangeCode(exUUID, dev.MAC, session.publicB64), exUUID, 8*time.Second)
+	ex, err := s.Execute(ctx, dev, buildExchangeCode(exUUID, dev.MAC, session.publicB64), exUUID, 18*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("exchangecode: %w", err)
 	}
@@ -376,7 +376,7 @@ func (s *Scanner) ResetByQuestions(ctx context.Context, dev Device, newPassword 
 		answers = append(answers, QuestionAnswer{ID: q.ID, Answer: enc})
 	}
 	uuid := operationUUID(dev)
-	return s.Execute(ctx, dev, buildAnswerReset(uuid, dev.MAC, answers, encPassword), uuid, 8*time.Second)
+	return s.Execute(ctx, dev, buildAnswerReset(uuid, dev.MAC, answers, encPassword), uuid, 18*time.Second)
 }
 
 // operationUUID uses the device UUID advertised in its ProbeMatch. Original SADP
@@ -401,10 +401,10 @@ func buildLamp(uuid, mac string, on bool) []byte {
 // is the "identify this box" action from the original SADP UI.
 func (s *Scanner) Lamp(ctx context.Context, dev Device, on bool) (*CommandReply, error) {
 	uuid := operationUUID(dev)
-	return s.Execute(ctx, dev, buildLamp(uuid, dev.MAC, on), uuid, 5*time.Second)
+	return s.Execute(ctx, dev, buildLamp(uuid, dev.MAC, on), uuid, 8*time.Second)
 }
 func (s *Scanner) SecurityQuestions(ctx context.Context, dev Device) (*CommandReply, error) {
 	uuid := operationUUID(dev)
 	packet := []byte(fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><Probe><Uuid>%s</Uuid><MAC>%s</MAC><Types>getsecurityquestion</Types></Probe>`, xmlEscape(uuid), xmlEscape(dev.MAC)))
-	return s.Execute(ctx, dev, packet, uuid, 6*time.Second)
+	return s.Execute(ctx, dev, packet, uuid, 18*time.Second)
 }
