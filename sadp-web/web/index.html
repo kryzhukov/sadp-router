@@ -333,7 +333,7 @@ function hideLogin(){
 async function checkAuth(){
   try{
     const r = await fetch("/api/auth", {cache:"no-store"});
-    if (!r.ok) return true; // Basic Auth is handled by the browser prompt.
+    if (!r.ok) return true; // /api/auth unavailable: do not block the page.
     const a = await r.json();
     if (a.mode === "none") return true;
     if (a.mode === "static"){
