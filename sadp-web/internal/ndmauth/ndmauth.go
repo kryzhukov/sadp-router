@@ -91,6 +91,18 @@ func (v *Validator) authenticate(login, password, origin string) bool {
 }
 
 func (v *Validator) authenticateNDW2(login, password, origin, originHost string) bool {
+	if v.authenticateNDW2At(login, password, origin, originHost, v.endpoint) {
+		return true
+	}
+	// NDM may reject loopback /auth with 403 "insufficient security level"
+	// while accepting the LAN address used by the Web Panel.  Retry there.
+	if alt, ok := httpEndpointForHost(v.endpoint, originHost); ok {
+		return v.authenticateNDW2At(login, password, origin, originHost, alt)
+	}
+	return false
+}
+
+func (v *Validator) authenticateNDW2At(login, password, origin, originHost, endpoint string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
@@ -101,7 +113,7 @@ func (v *Validator) authenticateNDW2(login, password, origin, originHost string)
 			origin = u.Scheme + "://" + u.Host
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return false
 	}
@@ -134,7 +146,7 @@ func (v *Validator) authenticateNDW2(login, password, origin, originHost string)
 	if err != nil {
 		return false
 	}
-	req, err = http.NewRequestWithContext(ctx, http.MethodPost, v.endpoint, strings.NewReader(string(body)))
+	req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
 		return false
 	}
