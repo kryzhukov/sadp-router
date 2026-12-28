@@ -30,7 +30,7 @@ import (
 //go:embed web/index.html
 var webAssets embed.FS
 
-var version = "0.5.4"
+var version = "0.5.5"
 
 type server struct {
 	scanner *sadp.Scanner
@@ -673,6 +673,20 @@ func readPartString(part io.Reader) string {
 	return strings.TrimSpace(string(b))
 }
 
+// passwordCommandStatus maps the ISAPI acknowledgement to the SADP reply status.
+// A successful Hikvision ISAPI answer is <statusCode>1</statusCode> with
+// <statusString>OK</statusString>; the rest of the UI treats "success" as the
+// only successful SADP status, so normalize it here.
+func passwordCommandStatus(res *hik.Result) string {
+	if res == nil {
+		return "success"
+	}
+	if res.StatusCode == 1 || strings.EqualFold(strings.TrimSpace(res.Status), "ok") || res.Status == "" {
+		return "success"
+	}
+	return res.Status
+}
+
 func (s *server) executeAction(ctx context.Context, req deviceActionRequest, dev sadp.Device) (*sadp.CommandReply, error) {
 	switch req.Action {
 	case "update":
@@ -702,11 +716,7 @@ func (s *server) executeAction(ctx context.Context, req deviceActionRequest, dev
 		if err != nil {
 			return nil, err
 		}
-		status := res.Status
-		if status == "" {
-			status = "success"
-		}
-		return &sadp.CommandReply{Type: "password", Status: status, Raw: res.Raw}, nil
+		return &sadp.CommandReply{Type: "password", Status: passwordCommandStatus(res), Raw: res.Raw}, nil
 	}
 	return nil, errors.New("unknown action")
 }

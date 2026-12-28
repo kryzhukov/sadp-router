@@ -62,17 +62,17 @@
 
 ## Готовые файлы
 
-Все файлы лежат в [`../dist`](../dist) (сборка версии `0.5.4`):
+Все файлы лежат в [`../dist`](../dist) (сборка версии `0.5.5`):
 
 | Файл | Что это |
 |---|---|
 | `sadp-web-linux-arm64` | статический ELF для `aarch64`, ~6.1 МБ |
 | `sadp-web-linux-mipsle` | статический ELF MIPS32 little-endian (softfloat), ~6.9 МБ |
-| `sadp-web_0.5.4_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
-| `sadp-web_0.5.4_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
-| `sadp-web_0.5.4_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
-| `sadp-web-entware-0.5.4.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
-| `sadp-web-0.5.4-src.tar.gz` | исходники и документация |
+| `sadp-web_0.5.5_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
+| `sadp-web_0.5.5_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
+| `sadp-web_0.5.5_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
+| `sadp-web-entware-0.5.5.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
+| `sadp-web-0.5.5-src.tar.gz` | исходники и документация |
 | `SHA256SUMS` | контрольные суммы |
 
 Почему два mipsel-пакета: один и тот же softfloat-бинарник подходит и для
@@ -90,7 +90,7 @@ uname -m
 opkg print-architecture | grep -E 'aarch64|mipsel'
 ```
 
-- `aarch64` → `sadp-web_0.5.4_aarch64-3.10.ipk`
+- `aarch64` → `sadp-web_0.5.5_aarch64-3.10.ipk`
 - `mipsel` → `mipsel-3.4` или `mipselsf-3.4` (смотрите вывод `opkg`)
 
 ### 2. Установить через opkg
@@ -98,7 +98,7 @@ opkg print-architecture | grep -E 'aarch64|mipsel'
 Скопируйте нужный `.ipk` на роутер, например в `/tmp`:
 
 ```sh
-opkg install /tmp/sadp-web_0.5.4_aarch64-3.10.ipk
+opkg install /tmp/sadp-web_0.5.5_aarch64-3.10.ipk
 /opt/etc/init.d/S99sadp-web start
 ```
 
@@ -125,7 +125,7 @@ http://<LAN-IP-роутера>:8088/
 
 ```sh
 mkdir -p /tmp/sadp-web
-tar -xzf sadp-web-entware-0.5.4.tar.gz -C /tmp/sadp-web --strip-components=1
+tar -xzf sadp-web-entware-0.5.5.tar.gz -C /tmp/sadp-web --strip-components=1
 cd /tmp/sadp-web
 sh install.sh
 ```
@@ -282,11 +282,11 @@ make packages
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.4' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.5' \
   -o ../dist/sadp-web-linux-arm64 .
 
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.4' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.5' \
   -o ../dist/sadp-web-linux-mipsle .
 ```
 
@@ -361,6 +361,11 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
   ISAPI. Это подтверждает полный путь записи, а не только разбор ошибки.
 - При обновлении сети опущенные поля (IPv6, шлюз, порты) теперь берутся из
   текущего ответа устройства, а не затираются пустыми значениями.
+- Смена пароля через ISAPI проверена успешным идемпотентным запросом
+  (новый пароль равен текущему): DVR ответил `<statusCode>1</statusCode>` /
+  `<statusString>OK</statusString>`; фактический пароль не изменялся.
+  Заодно исправлено: успешный ISAPI-ответ теперь нормализуется в SADP-статус
+  `success`, а не показывается как ошибка `device rejected the command: OK`.
 - Обновление прошивки проверено до HTTP 401 на реальном DVR: Digest-заголовок
   и endpoint корректны, но полная загрузка требует пароля устройства и не
   выполнялась, чтобы не рисковать регистратором. Используйте только

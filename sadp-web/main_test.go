@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"sadp-web/internal/hik"
 	"sadp-web/internal/ndmauth"
 	"sadp-web/internal/sadp"
 )
@@ -168,5 +169,21 @@ func TestDeviceActionUnknownDevice(t *testing.T) {
 	}
 	if len(got.Results) != 1 || got.Results[0].Error == "" {
 		t.Fatalf("results = %#v", got.Results)
+	}
+}
+
+func TestPasswordCommandStatus(t *testing.T) {
+	for _, tc := range []struct {
+		res  *hik.Result
+		want string
+	}{
+		{&hik.Result{StatusCode: 1, Status: "OK"}, "success"},
+		{&hik.Result{StatusCode: 1, Status: ""}, "success"},
+		{&hik.Result{StatusCode: 6, Status: "Invalid Operation"}, "Invalid Operation"},
+		{nil, "success"},
+	} {
+		if got := passwordCommandStatus(tc.res); got != tc.want {
+			t.Fatalf("status(%+v) = %q, want %q", tc.res, got, tc.want)
+		}
 	}
 }
