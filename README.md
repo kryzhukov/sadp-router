@@ -66,7 +66,9 @@
   старую вкладку и откройте `http://<роутер>:8088/` заново.
 - Работает на роутере с несколькими интерфейсами; по умолчанию сканируются
   **все** up-интерфейсы с IPv4, включая публичные адреса, VPN и дополнительные
-  alias. `-private-only` оставляет только RFC1918 и `192.0.0.0/24`.
+  alias. Если один и тот же IPv4 есть на LAN и на VPN-интерфейсе (частый случай
+  SSTP/PPTP peer), multicast привязывается к конкретному интерфейсу по
+  `SO_BINDTODEVICE` и `IP_MULTICAST_IF` с ifindex, иначе SADP-запрос уходил в VPN. `-private-only` оставляет только RFC1918 и `192.0.0.0/24`.
 - Сканируются все IPv4-адреса каждого интерфейса, а не только первый.
 - `-auto-alias` временно добавляет `192.0.0.1/24` на private LAN, чтобы найти
   сброшенный Hikvision на заводском `192.0.0.64`. Адрес остаётся на время
@@ -76,17 +78,17 @@
 
 ## Готовые файлы
 
-Все файлы лежат в [`dist`](dist) (сборка версии `0.5.8`):
+Все файлы лежат в [`dist`](dist) (сборка версии `0.5.9`):
 
 | Файл | Что это |
 |---|---|
 | `sadp-web-linux-arm64` | статический ELF для `aarch64`, ~6.1 МБ |
 | `sadp-web-linux-mipsle` | статический ELF MIPS32 little-endian (softfloat), ~6.9 МБ |
-| `sadp-web_0.5.8_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
-| `sadp-web_0.5.8_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
-| `sadp-web_0.5.8_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
-| `sadp-web-entware-0.5.8.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
-| `sadp-web-0.5.8-src.tar.gz` | исходники и документация |
+| `sadp-web_0.5.9_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
+| `sadp-web_0.5.9_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
+| `sadp-web_0.5.9_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
+| `sadp-web-entware-0.5.9.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
+| `sadp-web-0.5.9-src.tar.gz` | исходники и документация |
 | `sadp-web-aarch64.ipk` | стабильное имя для `install.sh` (та же сборка aarch64) |
 | `sadp-web-mipsel.ipk` | стабильное имя для `install.sh` (mipsel) |
 | `sadp-web-mipselsf.ipk` | стабильное имя для `install.sh` (mipselsf) |
@@ -143,7 +145,7 @@ sh /tmp/install-sadp.sh --uninstall
 на роутер и поставьте:
 
 ```sh
-opkg install /tmp/sadp-web_0.5.8_aarch64-3.10.ipk
+opkg install /tmp/sadp-web_0.5.9_aarch64-3.10.ipk
 /opt/etc/init.d/S99sadp-web start
 ```
 
@@ -153,9 +155,9 @@ opkg install /tmp/sadp-web_0.5.8_aarch64-3.10.ipk
 opkg print-architecture | grep -E 'aarch64|mipsel'
 ```
 
-- `aarch64-3.10` → `sadp-web_0.5.8_aarch64-3.10.ipk`
-- `mipsel-3.4` → `sadp-web_0.5.8_mipsel-3.4.ipk`
-- `mipselsf-3.4` → `sadp-web_0.5.8_mipselsf-3.4.ipk`
+- `aarch64-3.10` → `sadp-web_0.5.9_aarch64-3.10.ipk`
+- `mipsel-3.4` → `sadp-web_0.5.9_mipsel-3.4.ipk`
+- `mipselsf-3.4` → `sadp-web_0.5.9_mipselsf-3.4.ipk`
 
 Проверить:
 
@@ -175,7 +177,7 @@ http://<LAN-IP-роутера>:8088/
 
 ```sh
 mkdir -p /tmp/sadp-web
-tar -xzf sadp-web-entware-0.5.8.tar.gz -C /tmp/sadp-web --strip-components=1
+tar -xzf sadp-web-entware-0.5.9.tar.gz -C /tmp/sadp-web --strip-components=1
 cd /tmp/sadp-web
 sh install.sh
 ```
@@ -332,11 +334,11 @@ make packages
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.8' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.9' \
   -o dist/sadp-web-linux-arm64 .
 
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.8' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.9' \
   -o dist/sadp-web-linux-mipsle .
 ```
 
@@ -354,6 +356,9 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
   статистика `tx=15, rx=9, parsed=9`, после дедупликации — 2 устройства.
 - Проверены HTTP API, форма входа (401/401/200), `409` при повторном скане,
   экспорт CSV.
+- На Giga `192.168.3.1` найден реальный DVR `DS-N308/2P` (`192.168.3.75`) через
+  Web UI после исправления выбора multicast-интерфейса; `questions` для него
+  вернул `Result=success`.
 - На Giga `192.168.3.1` проверен реальный вход NDM по NDW2: `POST /api/login`
   → `200`, `GET /api/devices` с сессионной cookie → `200`; на `GET /` нет
   `WWW-Authenticate`. Titan SE `192.168.1.1` использует NDW4.

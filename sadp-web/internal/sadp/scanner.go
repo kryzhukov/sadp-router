@@ -409,26 +409,43 @@ func openUDP(ctx context.Context, ip net.IP, iface string) (*endpoint, error) {
 	_ = conn.SetReadBuffer(1 << 20)
 	_ = conn.SetWriteBuffer(1 << 20)
 	if ip4 := ip.To4(); ip4 != nil {
-		configureSocket(conn, ip4)
+		configureSocket(conn, ip4, iface)
 	}
 	return &endpoint{conn: conn, iface: iface, ip: ip, bcast: broadcastFor(ip)}, nil
 }
 
-func configureSocket(conn *net.UDPConn, ip4 net.IP) {
+func configureSocket(conn *net.UDPConn, ip4 net.IP, iface string) {
 	raw, err := conn.SyscallConn()
 	if err != nil {
 		return
 	}
 	var a [4]byte
 	copy(a[:], ip4)
+	idx := 0
+	if iface != "" {
+		if ni, err := net.InterfaceByName(iface); err == nil {
+			idx = ni.Index
+		}
+	}
 	_ = raw.Control(func(fd uintptr) {
 		f := int(fd)
 		_ = syscall.SetsockoptInt(f, syscall.SOL_SOCKET, syscall.SO_BROADCAST, 1)
-		_ = syscall.SetsockoptInet4Addr(f, syscall.IPPROTO_IP, syscall.IP_MULTICAST_IF, a)
+		// A router can have the same IPv4 address on several interfaces (for
+		// example br0 and a remote-access SSTP peer).  IP_MULTICAST_IF by
+		// address then picks the wrong interface and probes never reach the
+		// LAN.  Use the interface index and bind the socket to the device.
+		if idx > 0 {
+			_ = syscall.SetsockoptString(f, syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, iface)
+			_ = syscall.SetsockoptIPMreqn(f, syscall.IPPROTO_IP, syscall.IP_MULTICAST_IF, &syscall.IPMreqn{Ifindex: int32(idx)})
+			mreq := &syscall.IPMreqn{Multiaddr: [4]byte{239, 255, 255, 250}, Ifindex: int32(idx)}
+			_ = syscall.SetsockoptIPMreqn(f, syscall.IPPROTO_IP, syscall.IP_ADD_MEMBERSHIP, mreq)
+		} else {
+			_ = syscall.SetsockoptInet4Addr(f, syscall.IPPROTO_IP, syscall.IP_MULTICAST_IF, a)
+			mreq := &syscall.IPMreq{Multiaddr: [4]byte{239, 255, 255, 250}, Interface: a}
+			_ = syscall.SetsockoptIPMreq(f, syscall.IPPROTO_IP, syscall.IP_ADD_MEMBERSHIP, mreq)
+		}
 		_ = syscall.SetsockoptInt(f, syscall.IPPROTO_IP, syscall.IP_MULTICAST_TTL, 1)
 		_ = syscall.SetsockoptInt(f, syscall.IPPROTO_IP, syscall.IP_MULTICAST_LOOP, 0)
-		mreq := &syscall.IPMreq{Multiaddr: [4]byte{239, 255, 255, 250}, Interface: a}
-		_ = syscall.SetsockoptIPMreq(f, syscall.IPPROTO_IP, syscall.IP_ADD_MEMBERSHIP, mreq)
 	})
 }
 
