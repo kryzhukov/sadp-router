@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SADP Router — поиск видеорегистраторов</title>
+<style>
+  :root{
+    --bg:#081014; --bg2:#0d1a20; --panel:#101f26; --panel2:#142932;
+    --line:#24414a; --line2:#31535e; --text:#e6f2f4; --muted:#8da9b0;
+    --cyan:#45d6d0; --cyan2:#1aa7a3; --amber:#ffb454; --red:#ff6b6b; --green:#68d391;
+    --shadow:0 18px 50px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    background:
+      radial-gradient(900px 500px at 85% -10%, rgba(69,214,208,.12), transparent 60%),
+      radial-gradient(700px 400px at -10% 20%, rgba(255,180,84,.08), transparent 55%),
+      linear-gradient(160deg,var(--bg),#060b0e 70%);
+    color:var(--text);
+  }
+  a{color:var(--cyan);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1320px;margin:0 auto;padding:28px 22px 64px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:26px}
+  .brand{display:flex;align-items:center;gap:14px}
+  .logo{
+    width:48px;height:48px;border-radius:14px;display:grid;place-items:center;
+    background:linear-gradient(145deg,rgba(69,214,208,.22),rgba(26,167,163,.08));
+    border:1px solid rgba(69,214,208,.4);box-shadow:inset 0 0 24px rgba(69,214,208,.12);
+    font-weight:800;letter-spacing:-1px;color:var(--cyan);font-size:17px
+  }
+  h1{font-size:20px;margin:0;letter-spacing:.2px}
+  .sub{color:var(--muted);font-size:13px;margin-top:4px}
+  .badge{
+    display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);
+    background:rgba(16,31,38,.8);border-radius:999px;padding:8px 12px;font-size:12px;color:var(--muted)
+  }
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 12px rgba(104,211,145,.7)}
+  .dot.busy{background:var(--amber);box-shadow:0 0 12px rgba(255,180,84,.7);animation:pulse 1.2s infinite}
+  @keyframes pulse{50%{opacity:.35}}
+  .hero{
+    display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.8fr);gap:18px;margin-bottom:22px
+  }
+  .panel{
+    background:linear-gradient(180deg,rgba(20,41,50,.92),rgba(13,26,32,.96));
+    border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow)
+  }
+  .controls{padding:22px}
+  .controls h2{margin:0 0 8px;font-size:16px;font-weight:650}
+  .controls p{margin:0 0 18px;color:var(--muted);font-size:13px;line-height:1.55;max-width:70ch}
+  .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  button,select{
+    font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line2);
+    border-radius:11px;padding:11px 14px;outline:none
+  }
+  button{cursor:pointer;transition:transform .08s ease,border-color .15s,background .15s}
+  button:hover{border-color:var(--cyan2);background:#18343d}
+  button:active{transform:translateY(1px)}
+  button.primary{
+    background:linear-gradient(135deg,var(--cyan),var(--cyan2));border:0;color:#032326;font-weight:750;
+    padding:12px 20px;box-shadow:0 8px 22px rgba(26,167,163,.2)
+  }
+  button.primary:disabled{opacity:.55;cursor:not-allowed}
+  select{padding-right:34px}
+  .scanning-note{color:var(--amber);font-size:12px;min-height:18px}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:18px}
+  .metric{padding:14px;border:1px solid var(--line);border-radius:13px;background:rgba(8,16,20,.35)}
+  .metric .n{font-size:24px;font-weight:750;letter-spacing:-.5px}
+  .metric .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.9px;margin-top:3px}
+  .side{padding:20px}
+  .side h3{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--muted)}
+  .ifaces{display:flex;flex-direction:column;gap:8px;max-height:210px;overflow:auto}
+  .iface{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:rgba(8,16,20,.3)}
+  .iface b{font-weight:650}.iface span{color:var(--muted)}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  .ghost{background:transparent;border-color:var(--line);color:var(--muted);padding:8px 11px;font-size:12px}
+  .toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:26px 0 12px}
+  .toolbar h2{margin:0;font-size:17px}
+  .muted{color:var(--muted);font-size:12px}
+  .error{
+    border:1px solid rgba(255,107,107,.35);background:rgba(255,107,107,.08);color:#ffc7c7;
+    padding:12px 14px;border-radius:12px;margin:0 0 14px;font-size:13px
+  }
+  .empty{
+    padding:54px 24px;text-align:center;color:var(--muted);border:1px dashed var(--line2);
+    border-radius:16px;background:rgba(8,16,20,.25)
+  }
+  .empty b{display:block;color:var(--text);font-size:16px;margin-bottom:7px}
+  .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:16px;background:rgba(8,16,20,.3)}
+  table{width:100%;border-collapse:collapse;min-width:1000px}
+  th{
+    text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.9px;color:var(--muted);
+    padding:13px 14px;border-bottom:1px solid var(--line);background:rgba(20,41,50,.7);position:sticky;top:0;z-index:1
+  }
+  td{padding:13px 14px;border-bottom:1px solid rgba(36,65,74,.55);vertical-align:middle;font-size:13px}
+  tr:last-child td{border-bottom:0}
+  tr.main:hover td{background:rgba(69,214,208,.035)}
+  .ip{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;font-weight:650;color:#dffefd}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;color:var(--muted)}
+  .model{font-weight:650}.serial{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:var(--muted)}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:999px;font-size:11px;border:1px solid var(--line2);color:var(--muted);white-space:nowrap}
+  .pill.ok{color:#b8f5cf;border-color:rgba(104,211,145,.35);background:rgba(104,211,145,.08)}
+  .pill.warn{color:#ffd9a3;border-color:rgba(255,180,84,.35);background:rgba(255,180,84,.08)}
+  .pill.dvr{color:#b9e6ff;border-color:rgba(69,180,214,.4);background:rgba(69,180,214,.08)}
+  .row-actions{display:flex;gap:8px}
+  .iconbtn{border:1px solid var(--line);background:transparent;color:var(--muted);padding:6px 9px;border-radius:8px;font-size:11px}
+  .iconbtn:hover{color:var(--text)}
+  .detail td{background:rgba(8,16,20,.55);padding:0}
+  .detail-inner{padding:16px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+  .kv{font-size:12px;border-bottom:1px solid rgba(36,65,74,.45);padding-bottom:7px}
+  .kv b{display:block;color:var(--muted);font-weight:500;font-size:10px;text-transform:uppercase;letter-spacing:.7px;margin-bottom:3px;word-break:break-word}
+  .kv span{word-break:break-all}
+  footer{margin-top:34px;color:var(--muted);font-size:11px;line-height:1.7;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  @media (max-width:980px){.hero{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,1fr)}}
+  @media (max-width:560px){.wrap{padding:18px 14px 48px}.grid{grid-template-columns:1fr 1fr;padding:12px}.controls,.side{padding:16px}th,td{padding:11px 10px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">SADP</div>
+      <div>
+        <h1>SADP Router</h1>
+        <div class="sub">Поиск Hikvision / HiLook в локальной сети роутера</div>
+      </div>
+    </div>
+    <div class="badge"><span id="statusDot" class="dot"></span><span id="statusText">готово</span></div>
+  </header>
+
+  <section class="hero">
+    <div class="panel controls">
+      <h2>Обнаружение устройств</h2>
+      <p>Роутер отправляет SADP-запрос в multicast 239.255.255.250:37020 и broad­cast в каждый LAN-сегмент. Устройства отвечают напрямую, поэтому работают и регистраторы с заводским IP из другой подсети.</p>
+      <div class="row">
+        <button id="scanBtn" class="primary">Найти устройства</button>
+        <select id="duration" aria-label="Длительность поиска">
+          <option value="4">4 секунды</option>
+          <option value="6" selected>6 секунд</option>
+          <option value="10">10 секунд</option>
+          <option value="15">15 секунд</option>
+        </select>
+        <span id="scanNote" class="scanning-note"></span>
+      </div>
+      <div class="actions">
+        <a class="ghost" href="/api/export.csv" download>Экспорт CSV</a>
+        <a class="ghost" href="/api/export.json" download>Экспорт JSON</a>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="grid">
+        <div class="metric"><div id="mDevices" class="n">0</div><div class="l">устройств</div></div>
+        <div class="metric"><div id="mTime" class="n">—</div><div class="l">время скана</div></div>
+        <div class="metric"><div id="mTx" class="n">0</div><div class="l">запросов</div></div>
+        <div class="metric"><div id="mRx" class="n">0</div><div class="l">пакетов</div></div>
+      </div>
+      <div class="side" style="padding-top:0">
+        <h3>Интерфейсы</h3>
+        <div id="ifaces" class="ifaces"><div class="muted">определяются при первом скане</div></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="toolbar">
+    <h2>Найденные устройства</h2>
+    <div id="foundLine" class="muted">Сканирование ещё не запускалось</div>
+  </div>
+  <div id="errorBox"></div>
+  <div id="results"></div>
+
+  <footer>
+    <div>Только обнаружение: IP, MAC, модель, прошивка, порты. Настройки устройств не изменяются.<br>
+    Работает локально на Keenetic / Entware. Порт Web UI: 8088.</div>
+    <div id="version" class="mono"></div>
+  </footer>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let polling = null;
+let lastScanStarted = 0;
+let expanded = new Set();
+
+function esc(v){
+  return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+}
+function boolRu(v){
+  if (v === "true" || v === "1") return "активирован";
+  if (v === "false" || v === "0") return "не активирован";
+  return v || "—";
+}
+function classify(d){
+  const s = ((d.model||"") + " " + (d.device_type||"")).toLowerCase();
+  if (/ds-k[hv]/.test(s)) return "домофон";
+  if (/dvr|nvr|xvr|recorder|регистратор/.test(s)) return "видеорегистратор";
+  if (Number(d.analog_channels||0) > 0) return "видеорегистратор";
+  if (Number(d.digital_channels||0) >= 4) return "NVR";
+  return "устройство";
+}
+function channels(d){
+  const a = d.analog_channels, n = d.digital_channels;
+  if (!a && !n) return "—";
+  const p = [];
+  if (a) p.push(a + " аналог.");
+  if (n) p.push(n + " IP");
+  return p.join(" / ");
+}
+function httpLink(d){
+  const port = d.http_port ? ":" + d.http_port : "";
+  return "http://" + d.ip + port;
+}
+function render(data){
+  $("version").textContent = "v" + (data.version || "");
+  const busy = !!data.scanning;
+  $("statusText").textContent = busy ? "поиск…" : (data.devices?.length ? "готово" : "ожидание");
+  $("statusDot").classList.toggle("busy", busy);
+  $("scanBtn").disabled = busy;
+  $("scanBtn").textContent = busy ? "Идёт поиск…" : "Найти устройства";
+  $("scanNote").textContent = busy ? "Не закрывайте страницу" : "";
+  $("mDevices").textContent = data.devices?.length || 0;
+  $("mTime").textContent = data.duration_ms ? (data.duration_ms/1000).toFixed(1) + " с" : "—";
+  $("mTx").textContent = data.stats?.tx || 0;
+  $("mRx").textContent = data.stats?.rx || 0;
+  const ifs = data.interfaces || [];
+  $("ifaces").innerHTML = ifs.length ? ifs.map(i =>
+    `<div class="iface"><b>${esc(i.name)}</b><span>${esc(i.ip)}${i.private ? "" : " · public"}</span></div>`
+  ).join("") : `<div class="muted">нет подходящих LAN-интерфейсов</div>`;
+  const errs = data.errors || [];
+  $("errorBox").innerHTML = errs.length ? `<div class="error">${errs.map(esc).join("<br>")}</div>` : "";
+  const devs = data.devices || [];
+  $("foundLine").textContent = devs.length
+    ? `${devs.length} устройств · последний скан ${data.finished_at ? new Date(data.finished_at).toLocaleTimeString("ru-RU") : "сейчас"}`
+    : (busy ? "Ищем ответы в LAN…" : "Устройства не найдены. Проверьте, что регистратор в той же LAN.");
+  if (!devs.length){
+    $("results").innerHTML = `<div class="empty"><b>Пока пусто</b>Нажмите «Найти устройства». Если регистратор подключён к другому порту/сегменту, укажите нужный интерфейс в настройках сервиса.</div>`;
+    return;
+  }
+  devs.sort((a,b) => a.ip.localeCompare(b.ip, undefined, {numeric:true}));
+  const rows = devs.map((d, idx) => {
+    const key = (d.mac || d.serial || d.ip) + idx;
+    const open = expanded.has(key);
+    const main = `<tr class="main" data-key="${esc(key)}">
+      <td><span class="ip">${esc(d.ip)}</span>${d.ipv6 ? `<div class="mono">${esc(d.ipv6)}</div>` : ""}</td>
+      <td><div class="mono">${esc(d.mac || "—")}</div></td>
+      <td><div class="model">${esc(d.model || "Hikvision device")}</div><div class="serial">${esc(d.serial || "")}</div></td>
+      <td>${classify(d)==="видеорегистратор"||classify(d)==="NVR" ? `<span class="pill dvr">${esc(classify(d))}</span>` : `<span class="pill">${esc(classify(d))}</span>`}<div class="muted" style="margin-top:5px">${esc(channels(d))}</div></td>
+      <td>${esc(d.firmware || "—")}<div class="muted">${esc(d.dsp_version || "")}</div></td>
+      <td><span class="pill ${/true|1/.test(d.activated||"") ? "ok" : "warn"}">${esc(boolRu(d.activated))}</span><div class="muted" style="margin-top:5px">DHCP: ${esc(d.dhcp || "—")}</div></td>
+      <td><div class="mono">HTTP ${esc(d.http_port || "80")} · SDK ${esc(d.command_port || "—")}</div><div class="muted">${esc(d.ipv4_gateway || "")}</div></td>
+      <td><div class="row-actions"><a class="iconbtn" href="${esc(httpLink(d))}" target="_blank" rel="noreferrer">открыть</a><button class="iconbtn" data-toggle="${esc(key)}">${open?"свернуть":"детали"}</button></div></td>
+    </tr>`;
+    if (!open) return main;
+    const fields = Object.entries(d.raw || {}).sort(([a],[b]) => a.localeCompare(b));
+    const detail = `<tr class="detail"><td colspan="8"><div class="detail-inner">
+      ${fields.map(([k,v]) => `<div class="kv"><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join("")}
+      <div class="kv"><b>seen via</b><span>${esc((d.seen_via||[]).join(", "))}</span></div>
+    </div></td></tr>`;
+    return main + detail;
+  }).join("");
+  $("results").innerHTML = `<div class="table-wrap"><table>
+    <thead><tr><th>IP</th><th>MAC</th><th>Модель / серийный</th><th>Тип</th><th>Прошивка</th><th>Статус</th><th>Порты / шлюз</th><th></th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+  document.querySelectorAll("[data-toggle]").forEach(b => b.addEventListener("click", () => {
+    const k = b.getAttribute("data-toggle");
+    expanded.has(k) ? expanded.delete(k) : expanded.add(k);
+    refresh();
+  }));
+}
+
+async function refresh(){
+  clearTimeout(polling);
+  try{
+    const r = await fetch("/api/devices", {cache:"no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const data = await r.json();
+    render(data);
+    if (data.scanning){
+      clearTimeout(polling);
+      polling = setTimeout(refresh, 650);
+    }
+  }catch(e){
+    $("errorBox").innerHTML = `<div class="error">Не удалось получить состояние: ${esc(e.message)}</div>`;
+  }
+}
+
+async function startScan(){
+  clearTimeout(polling);
+  $("scanBtn").disabled = true;
+  $("scanNote").textContent = "Запуск…";
+  try{
+    const seconds = Number($("duration").value);
+    const r = await fetch("/api/scan", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({seconds})});
+    if (r.status === 409){ await refresh(); return; }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    lastScanStarted = Date.now();
+    setTimeout(refresh, 120);
+  }catch(e){
+    $("errorBox").innerHTML = `<div class="error">Не удалось запустить поиск: ${esc(e.message)}</div>`;
+    $("scanBtn").disabled = false;
+  }
+}
+
+$("scanBtn").addEventListener("click", startScan);
+refresh();
+setTimeout(() => { if (!lastScanStarted) startScan(); }, 250);
+</script>
+</body>
+</html>

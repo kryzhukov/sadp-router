@@ -1,0 +1,170 @@
+// Package ndmauth validates Web UI credentials against the Keenetic NDM
+// authentication service that serves the router's own CLI/web accounts.
+//
+// NDM advertises the "x-ndw2-interactive" challenge on GET /auth.  The client
+// proves knowledge of the password without sending it in clear:
+//
+//	md5hex = MD5(login + ":" + realm + ":" + password)
+//	proof  = SHA-256(challenge + md5hex)
+//
+// This is the same scheme the router's Web Panel uses (NDW2 fallback).  The
+// password itself never leaves this process; only the proof is POSTed.
+package ndmauth
+
+import (
+	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+const defaultEndpoint = "http://127.0.0.1/auth"
+
+// Successful logins are cached briefly so that one browser page load does not
+// trigger an /auth round-trip for every API request.  The cache only stores a
+// digest of the credentials, never the password.
+const successTTL = 2 * time.Minute
+const maxCacheEntries = 512
+
+var ndw2Header = regexp.MustCompile(`x-ndw2-interactive\s+realm="([^"]*)"\s+challenge="([^"]*)"`)
+
+// Validator checks a login/password pair against a local Keenetic NDM /auth
+// endpoint.  It is safe for concurrent use.
+type Validator struct {
+	endpoint string
+	client   *http.Client
+
+	mu    sync.Mutex
+	cache map[string]time.Time
+}
+
+// New returns a validator for endpoint.  An empty endpoint selects the local
+// router service at http://127.0.0.1/auth.
+func New(endpoint string) *Validator {
+	if strings.TrimSpace(endpoint) == "" {
+		endpoint = defaultEndpoint
+	}
+	return &Validator{
+		endpoint: endpoint,
+		client:   &http.Client{Timeout: 5 * time.Second},
+		cache:    make(map[string]time.Time),
+	}
+}
+
+// Check returns true when NDM accepts the credentials.
+func (v *Validator) Check(login, password string) bool {
+	if login == "" {
+		return false
+	}
+	key := credentialKey(login, password)
+	if v.cached(key) {
+		return true
+	}
+	if !v.authenticate(login, password) {
+		return false
+	}
+	v.store(key)
+	return true
+}
+
+func (v *Validator) authenticate(login, password string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.endpoint, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := v.client.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+
+	realm, challenge := ndw2Challenge(resp.Header.Values("WWW-Authenticate"))
+	if realm == "" || challenge == "" {
+		return false
+	}
+
+	proof := proof(login, realm, password, challenge)
+	body, err := json.Marshal(map[string]string{"login": login, "password": proof})
+	if err != nil {
+		return false
+	}
+	req, err = http.NewRequestWithContext(ctx, http.MethodPost, v.endpoint, strings.NewReader(string(body)))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for _, c := range resp.Cookies() {
+		req.AddCookie(c)
+	}
+
+	resp, err = v.client.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+func ndw2Challenge(headers []string) (realm, challenge string) {
+	for _, h := range headers {
+		if m := ndw2Header.FindStringSubmatch(h); m != nil {
+			return m[1], m[2]
+		}
+	}
+	return "", ""
+}
+
+func proof(login, realm, password, challenge string) string {
+	h := md5.Sum([]byte(login + ":" + realm + ":" + password))
+	sum := sha256.Sum256([]byte(challenge + hex.EncodeToString(h[:])))
+	return hex.EncodeToString(sum[:])
+}
+
+func credentialKey(login, password string) string {
+	h := sha256.Sum256([]byte(login + "\x00" + password))
+	return hex.EncodeToString(h[:])
+}
+
+func (v *Validator) cached(key string) bool {
+	now := time.Now()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	exp, ok := v.cache[key]
+	if !ok {
+		return false
+	}
+	if !now.Before(exp) {
+		delete(v.cache, key)
+		return false
+	}
+	return true
+}
+
+func (v *Validator) store(key string) {
+	now := time.Now()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if len(v.cache) >= maxCacheEntries {
+		for k, exp := range v.cache {
+			if !now.Before(exp) {
+				delete(v.cache, k)
+			}
+		}
+		if len(v.cache) >= maxCacheEntries {
+			v.cache = make(map[string]time.Time)
+		}
+	}
+	v.cache[key] = now.Add(successTTL)
+}

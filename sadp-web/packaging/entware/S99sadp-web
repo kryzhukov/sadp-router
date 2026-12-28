@@ -1,0 +1,11 @@
+#!/bin/sh
+ENABLED=yes
+DESC="SADP discovery web UI"
+PROCS=sadp-web
+PATH=/opt/bin:/opt/sbin:$PATH
+export PATH
+
+[ -f /opt/etc/sadp-web.conf ] && . /opt/etc/sadp-web.conf
+ARGS="${SADP_WEB_ARGS:--listen 0.0.0.0:8088 -scan-seconds 6}"
+
+. /opt/etc/init.d/rc.func
