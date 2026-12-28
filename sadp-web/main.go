@@ -26,12 +26,13 @@ import (
 	"sadp-web/internal/hik"
 	"sadp-web/internal/ndmauth"
 	"sadp-web/internal/sadp"
+	"sadp-web/internal/updatecheck"
 )
 
 //go:embed web/index.html
 var webAssets embed.FS
 
-var version = "0.5.9"
+var version = "0.6.0"
 
 type server struct {
 	scanner *sadp.Scanner
@@ -42,6 +43,10 @@ type server struct {
 	staticUser string
 	staticPass string
 	sessions   *sessionStore
+
+	updateMu   sync.Mutex
+	updateAt   time.Time
+	updateInfo updatecheck.Info
 }
 
 // sessionStore keeps short-lived Web UI sessions after a successful NDM login.
@@ -141,6 +146,7 @@ func main() {
 	mux.HandleFunc("POST /api/scan", srv.apiScan)
 	mux.HandleFunc("POST /api/device/action", srv.apiDeviceAction)
 	mux.HandleFunc("POST /api/device/upgrade", srv.apiUpgrade)
+	mux.HandleFunc("GET /api/update", srv.apiUpdate)
 	mux.HandleFunc("GET /api/export.json", srv.apiExportJSON)
 	mux.HandleFunc("GET /api/export.csv", srv.apiExportCSV)
 	mux.HandleFunc("GET /", srv.index)
@@ -304,6 +310,22 @@ func (s *server) apiLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) apiSession(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]bool{"authenticated": true})
+}
+
+// apiUpdate reports whether a newer GitHub release exists.  The check is
+// cached for 30 minutes and never downloads or installs anything.
+func (s *server) apiUpdate(w http.ResponseWriter, r *http.Request) {
+	const ttl = 30 * time.Minute
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+	if s.updateInfo.Current == version && time.Since(s.updateAt) < ttl && r.URL.Query().Get("refresh") == "" {
+		s.writeJSON(w, http.StatusOK, s.updateInfo)
+		return
+	}
+	info := updatecheck.Check(r.Context(), updatecheck.Repository, version)
+	s.updateInfo = info
+	s.updateAt = time.Now()
+	s.writeJSON(w, http.StatusOK, info)
 }
 
 func (s *server) apiStatus(w http.ResponseWriter, r *http.Request) {
