@@ -55,22 +55,24 @@
   alias. `-private-only` оставляет только RFC1918 и `192.0.0.0/24`.
 - Сканируются все IPv4-адреса каждого интерфейса, а не только первый.
 - `-auto-alias` временно добавляет `192.0.0.1/24` на private LAN, чтобы найти
-  сброшенный Hikvision на заводском `192.0.0.64` без ручного alias. В пакете
-  включён по умолчанию.
+  сброшенный Hikvision на заводском `192.0.0.64`. Адрес остаётся на время
+  команды, если устройство ответило именно на него: некоторые DVR принимают
+  SADP-команды только с того IP, с которого пришёл inquiry. В пакете включён по
+  умолчанию.
 
 ## Готовые файлы
 
-Все файлы лежат в [`../dist`](../dist) (сборка версии `0.5.1`):
+Все файлы лежат в [`../dist`](../dist) (сборка версии `0.5.2`):
 
 | Файл | Что это |
 |---|---|
 | `sadp-web-linux-arm64` | статический ELF для `aarch64`, ~6.1 МБ |
 | `sadp-web-linux-mipsle` | статический ELF MIPS32 little-endian (softfloat), ~6.9 МБ |
-| `sadp-web_0.5.1_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
-| `sadp-web_0.5.1_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
-| `sadp-web_0.5.1_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
-| `sadp-web-entware-0.5.1.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
-| `sadp-web-0.5.1-src.tar.gz` | исходники и документация |
+| `sadp-web_0.5.2_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
+| `sadp-web_0.5.2_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
+| `sadp-web_0.5.2_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
+| `sadp-web-entware-0.5.2.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
+| `sadp-web-0.5.2-src.tar.gz` | исходники и документация |
 | `SHA256SUMS` | контрольные суммы |
 
 Почему два mipsel-пакета: один и тот же softfloat-бинарник подходит и для
@@ -88,7 +90,7 @@ uname -m
 opkg print-architecture | grep -E 'aarch64|mipsel'
 ```
 
-- `aarch64` → `sadp-web_0.5.1_aarch64-3.10.ipk`
+- `aarch64` → `sadp-web_0.5.2_aarch64-3.10.ipk`
 - `mipsel` → `mipsel-3.4` или `mipselsf-3.4` (смотрите вывод `opkg`)
 
 ### 2. Установить через opkg
@@ -96,7 +98,7 @@ opkg print-architecture | grep -E 'aarch64|mipsel'
 Скопируйте нужный `.ipk` на роутер, например в `/tmp`:
 
 ```sh
-opkg install /tmp/sadp-web_0.5.1_aarch64-3.10.ipk
+opkg install /tmp/sadp-web_0.5.2_aarch64-3.10.ipk
 /opt/etc/init.d/S99sadp-web start
 ```
 
@@ -123,7 +125,7 @@ http://<LAN-IP-роутера>:8088/
 
 ```sh
 mkdir -p /tmp/sadp-web
-tar -xzf sadp-web-entware-0.5.1.tar.gz -C /tmp/sadp-web --strip-components=1
+tar -xzf sadp-web-entware-0.5.2.tar.gz -C /tmp/sadp-web --strip-components=1
 cd /tmp/sadp-web
 sh install.sh
 ```
@@ -274,11 +276,11 @@ make packages
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.1' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.2' \
   -o ../dist/sadp-web-linux-arm64 .
 
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.1' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.2' \
   -o ../dist/sadp-web-linux-mipsle .
 ```
 
@@ -300,7 +302,8 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
   список ID вопросов) и `update` с неверным паролем (`Result=PasswordError`):
   это подтверждает транспорт команд, XML и digest-схему без изменения настроек.
 - На реальном DVR `DS-N308/2P` проверены обнаружение, поля `ProbeMatch`,
-  пакетный `questions` и HTTP Digest для прошивки: endpoint
+  `getsecurityquestion` (15 ID вопросов), `update` с неверным паролем
+  (`PasswordError`) и HTTP Digest для прошивки: endpoint
   `/ISAPI/System/updateFirmware` отвечает `401`, то есть запрос доходит и
   заголовок Digest принимается устройством.
 - CLI проверен на роутере: `discover`, `questions` и пакетный `questions`
@@ -336,9 +339,12 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
 - `lamp` на домофонах `DS-KV6113/DS-KH6320` не ответил за 5 секунд; команда
   реализована по декомпилированному `SADP_SendLamp`, но проверена только
   отправкой. На камерах с подсветкой должна работать.
-- Старый DVR `DS-N308/2P` (V3.4.98) отвечает на inquiry, но не ответил на
-  `update`/`questions` за 8 секунд. Возможно, его SADP-команды используют
-  legacy-формат; исследование продолжается.
+- Старый DVR `DS-N308/2P` (V3.4.98) проверен: discovery, `questions` и
+  `update` работают через `-auto-alias`; с неверным паролем устройство отвечает
+  `PasswordError`. Реальное изменение IP не выполнялось без пароля DVR.
+  Особенность: DVR принимает команды только с `192.0.0.1` — того адреса, на
+  который ответил на inquiry; утилита теперь сохраняет этот адрес на время
+  команды.
 - Обновление прошивки проверено до HTTP 401 на реальном DVR: Digest-заголовок
   и endpoint корректны, но полная загрузка требует пароля устройства и не
   выполнялась, чтобы не рисковать регистратором. Используйте только

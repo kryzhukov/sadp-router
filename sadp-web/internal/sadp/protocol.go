@@ -64,6 +64,7 @@ type Device struct {
 	DigitalChannels string            `json:"digital_channels,omitempty"`
 	OEMInfo         string            `json:"oem_info,omitempty"`
 	SeenVia         []string          `json:"seen_via,omitempty"`
+	SeenFrom        []string          `json:"seen_from,omitempty"`
 	FirstSeen       string            `json:"first_seen"`
 	LastSeen        string            `json:"last_seen"`
 	Raw             map[string]string `json:"raw,omitempty"`

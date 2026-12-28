@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"strings"
 	"time"
@@ -41,12 +42,18 @@ func (s *Scanner) Execute(ctx context.Context, dev Device, packet []byte, uuid s
 	if timeout <= 0 {
 		timeout = 6 * time.Second
 	}
+	cleanupAlias := s.ensureCommandAlias(dev)
+	defer cleanupAlias()
 	ep, err := s.endpointFor(dev)
 	if err != nil {
 		return nil, err
 	}
 	defer ep.conn.Close()
 
+	if s.opts.Debug {
+		local := ep.conn.LocalAddr().String()
+		log.Printf("command: send %d bytes from %s to %s (%s): %q", len(packet), local, dev.IP, dev.MAC, trimDebug(packet))
+	}
 	if _, err := ep.conn.WriteToUDP(packet, &net.UDPAddr{IP: net.ParseIP(dev.IP), Port: DefaultPort}); err != nil {
 		return nil, fmt.Errorf("send to %s: %w", dev.IP, err)
 	}
@@ -68,7 +75,7 @@ func (s *Scanner) Execute(ctx context.Context, dev Device, packet []byte, uuid s
 	_ = ep.conn.SetReadDeadline(deadline)
 	buf := make([]byte, 65535)
 	for {
-		n, _, err := ep.conn.ReadFromUDP(buf)
+		n, addr, err := ep.conn.ReadFromUDP(buf)
 		if err != nil {
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() {
@@ -78,7 +85,13 @@ func (s *Scanner) Execute(ctx context.Context, dev Device, packet []byte, uuid s
 		}
 		fields, ok := ParseFields(buf[:n])
 		if !ok {
+			if s.opts.Debug {
+				log.Printf("command: non-XML packet %d bytes from %s: %q", n, addr, trimDebug(buf[:n]))
+			}
 			continue
+		}
+		if s.opts.Debug {
+			log.Printf("command: packet from %s type=%s uuid=%s mac=%s", addr, get(fields, "Types", "Type"), get(fields, "Uuid", "UUID"), get(fields, "MAC"))
 		}
 		gotUUID := get(fields, "Uuid", "UUID")
 		gotMAC := get(fields, "MAC")
@@ -97,7 +110,39 @@ func (s *Scanner) Execute(ctx context.Context, dev Device, packet []byte, uuid s
 	}
 }
 
+func trimDebug(b []byte) string {
+	if len(b) > 400 {
+		b = b[:400]
+	}
+	return string(b)
+}
+
+func (s *Scanner) ensureCommandAlias(dev Device) func() {
+	// The DVR family can bind its SADP replies to the address that sent the
+	// inquiry. If the scan discovered it through the temporary 192.0.0.1
+	// alias, keep that address for the command instead of falling back to br0.
+	if !s.opts.AutoAlias || !containsString(dev.SeenFrom, "192.0.0.1") {
+		return func() {}
+	}
+	added, _ := addHikvisionAliases(s.opts)
+	return func() { removeAliases(added) }
+}
+
 func (s *Scanner) endpointFor(dev Device) (*endpoint, error) {
+	// First choice: the exact local address that received the ProbeMatch.
+	for _, ip := range dev.SeenFrom {
+		if net.ParseIP(ip) == nil {
+			continue
+		}
+		iface := ""
+		if len(dev.SeenVia) > 0 {
+			iface = dev.SeenVia[0]
+		}
+		ep, err := openUDP(context.Background(), net.ParseIP(ip), iface)
+		if err == nil {
+			return ep, nil
+		}
+	}
 	// Prefer the interface that saw the device. This keeps the source address
 	// on the same L2 segment as the target.
 	ifaces := candidateInterfaces(s.opts.PrivateOnly, s.opts.IfaceFilter)
@@ -135,6 +180,15 @@ func (s *Scanner) endpointFor(dev Device) (*endpoint, error) {
 		ep.bcast = b
 	}
 	return ep, nil
+}
+
+func containsString(xs []string, want string) bool {
+	for _, x := range xs {
+		if x == want {
+			return true
+		}
+	}
+	return false
 }
 
 func ipInSubnet(ipStr, ifaceIP, bcast string) bool {

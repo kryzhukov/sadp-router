@@ -30,7 +30,7 @@ import (
 //go:embed web/index.html
 var webAssets embed.FS
 
-var version = "0.5.1"
+var version = "0.5.2"
 
 type server struct {
 	scanner *sadp.Scanner

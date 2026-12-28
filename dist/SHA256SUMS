@@ -1,7 +1,7 @@
-4eecfe3e45fa3557eb8c4b84a17c0df98c7d1e9616d15673edadd97909ac3c56  sadp-web-linux-arm64
-43b9f2c246fad723cbee27a6fbbd90ee04e8ed935170df795cb9a0603ff70fda  sadp-web-linux-mipsle
-616db7ac5dad1ac3e665af35cfea4953e06fc52d173a5d021fbc489def56efca  sadp-web_0.5.1_aarch64-3.10.ipk
-674fab1b11f72e3b5b89ccdec6a8e28f4260ba587194e8511526e30b799cdeda  sadp-web_0.5.1_mipsel-3.4.ipk
-db235de9524fdae07bee6385e58e47f825339658fcec6cb2b0f553a48dc9b552  sadp-web_0.5.1_mipselsf-3.4.ipk
-b9b3db57de8d119ea0573afc1aea9aa016917428de363ffecf644e4bb0b7c977  sadp-web-entware-0.5.1.tar.gz
-2cf37826b2efce4c2d06a298fe1cf813ea0f1a26252dc1f474f71c645949c75e  sadp-web-0.5.1-src.tar.gz
+d468568e3bf2e48e9544e59b3af5f4103568ee8eab8b8554a639c5f53de6b2cc  sadp-web-linux-arm64
+029bf34c779a9b64c0d324cad27205b94dd1de02f5ea4e538be988ff001a6276  sadp-web-linux-mipsle
+1bd6480d1750fa2a0268d3291d8b75635f30e0df0c0d1690299ede025eea2e1d  sadp-web_0.5.2_aarch64-3.10.ipk
+ec6c1ecdb0d25d53ef4d726d793f951389ef013ed109fe1536fb7099141db3ce  sadp-web_0.5.2_mipsel-3.4.ipk
+9870fb9495e042b2f30a4caa23e287e73a1546692f93e44a4bed964fdbbdcf1d  sadp-web_0.5.2_mipselsf-3.4.ipk
+ca2153a04bbd6abb2daa9a06dbd251010d231f439635ab83823a1915e71aebb4  sadp-web-entware-0.5.2.tar.gz
+716cfab091c7c6911827d793cccefbe51d5fc9fe141853f8a9c5f21911921dd2  sadp-web-0.5.2-src.tar.gz

@@ -270,8 +270,11 @@ Authorization: Digest username=…, realm=…, nonce=…, uri=…, response=…
   `restoreInactive` не выведены в UI. Для части из них в `Sadp.dll` есть
   шаблоны и тот же RSA/AES-обмен, но end-to-end на живом устройстве они не
   проверялись.
-- Старый DVR `DS-N308/2P` не ответил на `update`/`questions`; его команды
-  могут использовать legacy-формат. Discovery при этом работает.
+- Старый DVR `DS-N308/2P` принимает `update`/`questions` только с адреса
+  `192.0.0.1`, на который он ответил на inquiry. Сканер запоминает локальный
+  адрес (`SeenFrom`) и на время команды возвращает alias; после этого DVR
+  отвечает `success`/`PasswordError` как обычное устройство. Discovery без
+  alias этот DVR игнорировал.
 - Legacy-бинарные SADP v1 multicast-уведомления (`CPacketAnalyzer::ParsePacket`,
   контрольная сумма `v1.0`) не поддерживаются; поиск идёт по XML
   inquiry/ProbeMatch.

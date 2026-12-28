@@ -251,11 +251,11 @@ func (s *Scanner) receive(ep *endpoint, deadline time.Time, uuid string) {
 			continue
 		}
 		s.parsed.Add(1)
-		s.merge(dev, ep.iface, src.IP)
+		s.merge(dev, ep.iface, ep.ip, src.IP)
 	}
 }
 
-func (s *Scanner) merge(dev *Device, via string, src net.IP) {
+func (s *Scanner) merge(dev *Device, via string, localIP, src net.IP) {
 	now := time.Now().Format(time.RFC3339)
 	key := dev.MAC
 	if key == "" {
@@ -291,6 +291,9 @@ func (s *Scanner) merge(dev *Device, via string, src net.IP) {
 		fillEmpty(&old.OEMInfo, dev.OEMInfo)
 		old.LastSeen = now
 		appendUnique(&old.SeenVia, via)
+		if localIP != nil {
+			appendUnique(&old.SeenFrom, localIP.String())
+		}
 		if old.Raw == nil {
 			old.Raw = dev.Raw
 		} else {
@@ -305,6 +308,9 @@ func (s *Scanner) merge(dev *Device, via string, src net.IP) {
 	dev.FirstSeen = now
 	dev.LastSeen = now
 	appendUnique(&dev.SeenVia, via)
+	if localIP != nil {
+		appendUnique(&dev.SeenFrom, localIP.String())
+	}
 	s.devices[key] = dev
 }
 
