@@ -53,6 +53,12 @@
   Basic Auth. Сервер не отправляет `WWW-Authenticate` ни для страницы, ни для
   favicon, поэтому нативный диалог браузера появиться не должен.
 
+  NDM 5.2 отвечает на `/auth` по протоколу **NDW4** (Argon2id +
+  HMAC-SHA3-512), поэтому старый NDW2-proof не подходит. Если loopback
+  `127.0.0.1/auth` закрыт сообщением `403 insufficient security level`,
+  SADP Router повторяет запрос по LAN-адресу, с которого открыта форма
+  (`http://<router>/auth`), — именно так к NDM обращается браузер Web Panel.
+
   Если форма пишет «неверный логин или пароль», сначала проверьте эти же
   логин/пароль на `http://<роутер>/` (Web Panel). Нужен пользователь с тегом
   `http`; логин `root` и его SSH-пароль не подходят. После обновления закройте
@@ -218,7 +224,7 @@ SADP_WEB_ARGS="-listen 0.0.0.0:8088 -scan-seconds 6"
 | `-all-interfaces` | вкл. | устар. совместимость; `-all-interfaces=false` = `-private-only` |
 | `-auto-alias` | выкл. | временный `192.0.0.1/24` на private LAN (в пакете вкл.) |
 | `-auth` | выкл. | `router` — пользователи Keenetic CLI; или `user:password` |
-| `-auth-url` | `http://127.0.0.1/auth` | локальный NDM `/auth` для `-auth router` |
+| `-auth-url` | `http://127.0.0.1/auth` | NDM `/auth` для `-auth router`; при `403` повторяется по LAN-адресу формы |
 | `-debug` | выкл. | писать в лог отброшенные UDP-пакеты (до 16) |
 | `-target` | — | отладка: отправлять в `host:port` вместо LAN |
 
