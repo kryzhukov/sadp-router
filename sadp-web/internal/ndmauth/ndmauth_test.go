@@ -29,11 +29,20 @@ func TestNDW2Challenge(t *testing.T) {
 	}
 }
 
+func srvURL(r *http.Request) string {
+	return "http://" + r.Host
+}
+
 func TestValidator(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			w.Header().Set("WWW-Authenticate", `x-ndw2-interactive realm="Keenetic Giga" challenge="abc"`)
+			w.Header().Set("X-NDM-Realm", "Keenetic Giga")
+			w.Header().Set("X-NDM-Challenge", "abc")
 			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "cookie-value"})
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Header.Get("Origin") != srvURL(r) || r.Header.Get("Referer") != srvURL(r)+"/" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

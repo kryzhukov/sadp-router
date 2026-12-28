@@ -2,11 +2,12 @@
 """Build a small Entware .ipk (gzip-compressed outer tar) for one architecture."""
 import argparse
 import gzip
+import hashlib
 import io
 import os
 import tarfile
 
-VERSION = "0.5.5"
+VERSION = "0.5.6"
 
 
 def tar_gz(entries):
@@ -49,13 +50,15 @@ def main():
         "Section: net\n"
         "Priority: optional\n"
         f"Architecture: {args.arch}\n"
-        "Installed-Size: {}\n"
-        "Maintainer: local\n"
-        "Description: Lightweight Hikvision SADP discovery with a web UI\n"
-        " Discovers Hikvision/HiLook DVRs, NVRs and cameras on the LAN using\n"
-        " the SADP multicast/broadcast protocol. Read-only: it never changes\n"
-        " device network settings or passwords.\n"
-    ).format(max(1, (len(binary) + 1023) // 1024)).encode("utf-8")
+        "Conffiles:\n"
+        f" /opt/etc/sadp-web.conf {hashlib.md5(conf).hexdigest()}\n"
+        f"Installed-Size: {max(1, (len(binary) + 1023) // 1024)}\n"
+        "Maintainer: sadp-router\n"
+        "Description: Hikvision SADP discovery and device setup Web UI\n"
+        " Discovers Hikvision/HiLook DVRs, NVRs, cameras and intercoms on the\n"
+        " LAN using SADP multicast/broadcast. Includes network setup, password\n"
+        " change/reset, activation, lamp and firmware upload behind confirmation.\n"
+    ).encode("utf-8")
     postinst = b"#!/bin/sh\n[ -n \"$IPKG_INSTROOT\" ] || /opt/etc/init.d/S99sadp-web start >/dev/null 2>&1 || true\nexit 0\n"
     prerm = b"#!/bin/sh\n[ -n \"$IPKG_INSTROOT\" ] || /opt/etc/init.d/S99sadp-web stop >/dev/null 2>&1 || true\nexit 0\n"
 

@@ -1,4 +1,4 @@
-VERSION ?= 0.5.5
+VERSION ?= 0.5.6
 GO ?= go
 DIST ?= ../dist
 

@@ -18,7 +18,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -78,20 +81,33 @@ func (v *Validator) authenticate(login, password string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Timeout: 5 * time.Second, Jar: jar}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.endpoint, nil)
 	if err != nil {
 		return false
 	}
-	resp, err := v.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 
-	realm, challenge := ndw2Challenge(resp.Header.Values("WWW-Authenticate"))
+	// The Web Panel reads these two headers directly; the equivalent values
+	// inside WWW-Authenticate are a fallback for older NDMS builds.
+	realm := resp.Header.Get("X-NDM-Realm")
+	challenge := resp.Header.Get("X-NDM-Challenge")
 	if realm == "" || challenge == "" {
+		realm, challenge = ndw2Challenge(resp.Header.Values("WWW-Authenticate"))
+	}
+	if realm == "" || challenge == "" {
+		log.Printf("auth: NDM did not send X-NDM-Realm/X-NDM-Challenge")
 		return false
+	}
+	origin := ""
+	if u, err := url.Parse(v.endpoint); err == nil {
+		origin = u.Scheme + "://" + u.Host
 	}
 
 	proof := proof(login, realm, password, challenge)
@@ -104,17 +120,23 @@ func (v *Validator) authenticate(login, password string) bool {
 		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
-	for _, c := range resp.Cookies() {
-		req.AddCookie(c)
+	req.Header.Set("Accept", "application/json")
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Referer", origin+"/")
 	}
 
-	resp, err = v.client.Do(req)
+	resp, err = client.Do(req)
 	if err != nil {
 		return false
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("auth: NDM rejected login %q with HTTP %d", login, resp.StatusCode)
+		return false
+	}
+	return true
 }
 
 func ndw2Challenge(headers []string) (realm, challenge string) {

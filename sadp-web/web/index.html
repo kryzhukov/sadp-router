@@ -160,7 +160,7 @@
 <div id="loginPanel" class="hidden">
   <form id="loginForm" class="login-card" autocomplete="on">
     <h2>Вход в SADP Router</h2>
-    <p>Используйте учётную запись Keenetic Web Panel / CLI с тегом <b>http</b>. Логин и пароль root SSH может не подойти: NDM проверяет только пользователей Web Panel.</p>
+    <p id="loginHint">Используйте учётную запись Keenetic Web Panel / CLI с тегом <b>http</b>. Логин и пароль root SSH может не подойти: NDM проверяет только пользователей Web Panel.</p>
     <label>Логин<input id="loginUser" name="login" autocomplete="username" autocapitalize="none"></label>
     <label>Пароль<input id="loginPass" name="password" type="password" autocomplete="current-password"></label>
     <button class="primary" id="loginBtn" type="submit">Войти</button>
@@ -335,7 +335,12 @@ async function checkAuth(){
     const r = await fetch("/api/auth", {cache:"no-store"});
     if (!r.ok) return true; // Basic Auth is handled by the browser prompt.
     const a = await r.json();
-    if (a.mode !== "router") return true;
+    if (a.mode === "none") return true;
+    if (a.mode === "static"){
+      $("loginHint").innerHTML = "Введите логин и пароль, заданные в настройках SADP Router.";
+    }else{
+      $("loginHint").innerHTML = "Используйте учётную запись Keenetic Web Panel / CLI с тегом <b>http</b>. Логин и пароль root SSH может не подойти: NDM проверяет только пользователей Web Panel.";
+    }
     const s = await fetch("/api/session", {cache:"no-store"});
     if (s.ok) return true;
     showLogin("");

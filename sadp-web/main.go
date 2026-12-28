@@ -30,15 +30,17 @@ import (
 //go:embed web/index.html
 var webAssets embed.FS
 
-var version = "0.5.5"
+var version = "0.5.6"
 
 type server struct {
 	scanner *sadp.Scanner
 	started time.Time
 
-	auth     *ndmauth.Validator
-	authMode string
-	sessions *sessionStore
+	auth       *ndmauth.Validator
+	authMode   string
+	staticUser string
+	staticPass string
+	sessions   *sessionStore
 }
 
 // sessionStore keeps short-lived Web UI sessions after a successful NDM login.
@@ -94,7 +96,7 @@ func main() {
 		autoAlias   = flag.Bool("auto-alias", false, "temporarily add 192.0.0.1/24 to a private LAN during scan")
 		target      = flag.String("target", "", "test/debug host:port destination instead of LAN discovery")
 		debug       = flag.Bool("debug", false, "log ignored packets and scan details")
-		auth        = flag.String("auth", "", `HTTP Basic auth: "user:password" or "router" (Keenetic CLI users)`)
+		auth        = flag.String("auth", "", `Web UI login: "user:password" or "router" (Keenetic CLI users)`)
 		authURL     = flag.String("auth-url", "http://127.0.0.1/auth", "Keenetic NDM /auth endpoint for -auth router")
 		showVersion = flag.Bool("version", false, "print version and exit")
 		cli         = flag.String("cli", "", "run one JSON command and exit (discover or device action)")
@@ -143,19 +145,23 @@ func main() {
 	mux.HandleFunc("GET /", srv.index)
 
 	handler := http.Handler(mux)
-	if *auth == "router" {
+	switch {
+	case *auth == "router":
 		srv.auth = ndmauth.New(*authURL)
 		srv.authMode = "router"
-		handler = routerSessionAuth(handler, srv.sessions)
+		handler = sessionAuth(handler, srv.sessions)
 		log.Printf("auth: Keenetic Web Panel users via %s", *authURL)
-	} else if *auth != "" {
+	case *auth != "":
 		user, pass, ok := strings.Cut(*auth, ":")
-		if !ok || user == "" {
+		if !ok || user == "" || pass == "" {
 			log.Fatal("auth must be user:password or router")
 		}
-		srv.authMode = "basic"
-		handler = basicAuth(handler, user, pass)
-	} else {
+		srv.authMode = "static"
+		srv.staticUser = user
+		srv.staticPass = pass
+		handler = sessionAuth(handler, srv.sessions)
+		log.Printf("auth: static Web UI login for %q", user)
+	default:
 		srv.authMode = "none"
 	}
 	handler = logging(securityHeaders(handler))
@@ -222,7 +228,7 @@ func (s *server) apiAuth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) apiLogin(w http.ResponseWriter, r *http.Request) {
-	if s.auth == nil {
+	if s.authMode == "" || s.authMode == "none" {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "login is disabled"})
 		return
 	}
@@ -243,8 +249,20 @@ func (s *server) apiLogin(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "введите логин и пароль"})
 		return
 	}
-	if !s.auth.Check(req.Login, req.Password) {
-		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "неверный логин или пароль Keenetic Web Panel (нужен пользователь с тегом http; root SSH не подходит)"})
+	ok := false
+	switch s.authMode {
+	case "router":
+		ok = s.auth != nil && s.auth.Check(req.Login, req.Password)
+	case "static":
+		ok = subtle.ConstantTimeCompare([]byte(req.Login), []byte(s.staticUser)) == 1 &&
+			subtle.ConstantTimeCompare([]byte(req.Password), []byte(s.staticPass)) == 1
+	}
+	if !ok {
+		msg := "неверный логин или пароль"
+		if s.authMode == "router" {
+			msg = "неверный логин или пароль Keenetic Web Panel (нужен пользователь с тегом http; root SSH не подходит)"
+		}
+		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": msg})
 		return
 	}
 	token := s.sessions.issue()
@@ -382,27 +400,10 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func basicAuth(next http.Handler, user, pass string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" {
-			next.ServeHTTP(w, r)
-			return
-		}
-		u, p, ok := r.BasicAuth()
-		userOK := subtle.ConstantTimeCompare([]byte(u), []byte(user)) == 1
-		passOK := subtle.ConstantTimeCompare([]byte(p), []byte(pass)) == 1
-		if !ok || !userOK || !passOK {
-			challenge(w)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// routerSessionAuth protects the Web UI with an NDM login form instead of a
-// browser Basic Auth prompt. The page and login endpoints stay public; every
-// other route needs a valid session cookie.
-func routerSessionAuth(next http.Handler, sessions *sessionStore) http.Handler {
+// sessionAuth protects the Web UI with a login form only. It never sends a
+// WWW-Authenticate challenge, so a browser cannot open its native Basic Auth
+// dialog for the page, favicon or any other non-API path.
+func sessionAuth(next http.Handler, sessions *sessionStore) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/", "/healthz", "/api/auth", "/api/login", "/api/logout":
@@ -421,13 +422,10 @@ func routerSessionAuth(next http.Handler, sessions *sessionStore) http.Handler {
 `))
 			return
 		}
-		challenge(w)
+		// Unknown non-API paths (favicon, probes) are simply 404: a Basic
+		// challenge here makes browsers pop up a native login dialog.
+		http.NotFound(w, r)
 	})
-}
-
-func challenge(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Basic realm="SADP Router (Keenetic CLI)"`)
-	http.Error(w, "authentication required", http.StatusUnauthorized)
 }
 
 type deviceActionRequest struct {

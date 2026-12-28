@@ -49,7 +49,14 @@
   `admin` из Web Panel). Пароль не сохраняется, сессия — случайный токен в
   cookie на 12 часов. Если пароль root SSH не подходит — это ожидаемо, root
   не является пользователем Web Panel. Есть статический fallback
-  `-auth user:pass`.
+  `-auth user:pass`; он тоже показывается формой в Web UI, а не браузерным
+  Basic Auth. Сервер не отправляет `WWW-Authenticate` ни для страницы, ни для
+  favicon, поэтому нативный диалог браузера появиться не должен.
+
+  Если форма пишет «неверный логин или пароль», сначала проверьте эти же
+  логин/пароль на `http://<роутер>/` (Web Panel). Нужен пользователь с тегом
+  `http`; логин `root` и его SSH-пароль не подходят. После обновления закройте
+  старую вкладку и откройте `http://<роутер>:8088/` заново.
 - Работает на роутере с несколькими интерфейсами; по умолчанию сканируются
   **все** up-интерфейсы с IPv4, включая публичные адреса, VPN и дополнительные
   alias. `-private-only` оставляет только RFC1918 и `192.0.0.0/24`.
@@ -62,17 +69,21 @@
 
 ## Готовые файлы
 
-Все файлы лежат в [`dist`](dist) (сборка версии `0.5.5`):
+Все файлы лежат в [`dist`](dist) (сборка версии `0.5.6`):
 
 | Файл | Что это |
 |---|---|
 | `sadp-web-linux-arm64` | статический ELF для `aarch64`, ~6.1 МБ |
 | `sadp-web-linux-mipsle` | статический ELF MIPS32 little-endian (softfloat), ~6.9 МБ |
-| `sadp-web_0.5.5_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
-| `sadp-web_0.5.5_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
-| `sadp-web_0.5.5_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
-| `sadp-web-entware-0.5.5.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
-| `sadp-web-0.5.5-src.tar.gz` | исходники и документация |
+| `sadp-web_0.5.6_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
+| `sadp-web_0.5.6_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
+| `sadp-web_0.5.6_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
+| `sadp-web-entware-0.5.6.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
+| `sadp-web-0.5.6-src.tar.gz` | исходники и документация |
+| `sadp-web-aarch64.ipk` | стабильное имя для `install.sh` (та же сборка aarch64) |
+| `sadp-web-mipsel.ipk` | стабильное имя для `install.sh` (mipsel) |
+| `sadp-web-mipselsf.ipk` | стабильное имя для `install.sh` (mipselsf) |
+| `install.sh` | сетевой установщик: архитектура + скачивание + opkg |
 | `SHA256SUMS` | контрольные суммы |
 
 Почему два mipsel-пакета: один и тот же softfloat-бинарник подходит и для
@@ -81,56 +92,88 @@
 
 ## Установка на Keenetic
 
-### 1. Определить архитектуру
+### 1. Одна команда на роутере
 
-По SSH на роутере:
+По SSH на Keenetic (Entware уже установлен):
 
 ```sh
-uname -m
+curl -fsSL https://raw.githubusercontent.com/kryzhukov/sadp-router/master/install.sh | sh
+```
+
+Скрипт сам:
+
+- читает архитектуру из `opkg print-architecture`;
+- выбирает `aarch64-3.10`, `mipsel-3.4` или `mipselsf-3.4`;
+- скачивает нужный `.ipk` из последнего GitHub-релиза;
+- ставит его через `opkg`, сохраняя `/opt/etc/sadp-web.conf`;
+- запускает `S99sadp-web` и печатает адрес Web UI.
+
+Если не хочется запускать скачанный код сразу:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kryzhukov/sadp-router/master/install.sh -o /tmp/install-sadp.sh
+sh /tmp/install-sadp.sh
+```
+
+Проверка без установки:
+
+```sh
+sh /tmp/install-sadp.sh --dry-run
+```
+
+Удаление (конфиг сохраняется):
+
+```sh
+sh /tmp/install-sadp.sh --uninstall
+```
+
+`curl | sh` — это доверие к содержимому скрипта по HTTPS; для аудита
+используйте второй вариант с сохранением файла.
+
+### 2. Установка вручную
+
+Если нужен конкретный пакет или на роутере нет интернета, скопируйте `.ipk`
+на роутер и поставьте:
+
+```sh
+opkg install /tmp/sadp-web_0.5.6_aarch64-3.10.ipk
+/opt/etc/init.d/S99sadp-web start
+```
+
+Архитектура определяется так:
+
+```sh
 opkg print-architecture | grep -E 'aarch64|mipsel'
 ```
 
-- `aarch64` → `sadp-web_0.5.5_aarch64-3.10.ipk`
-- `mipsel` → `mipsel-3.4` или `mipselsf-3.4` (смотрите вывод `opkg`)
-
-### 2. Установить через opkg
-
-Скопируйте нужный `.ipk` на роутер, например в `/tmp`:
-
-```sh
-opkg install /tmp/sadp-web_0.5.5_aarch64-3.10.ipk
-/opt/etc/init.d/S99sadp-web start
-```
+- `aarch64-3.10` → `sadp-web_0.5.6_aarch64-3.10.ipk`
+- `mipsel-3.4` → `sadp-web_0.5.6_mipsel-3.4.ipk`
+- `mipselsf-3.4` → `sadp-web_0.5.6_mipselsf-3.4.ipk`
 
 Проверить:
 
 ```sh
+/opt/bin/sadp-web -version
 /opt/etc/init.d/S99sadp-web status
-# healthz — открытая проверка жизни процесса; данные API закрыты логином:
 curl http://127.0.0.1:8088/healthz
 ```
 
-`curl` спросит пароль пользователя Keenetic. Если авторизация не нужна,
-уберите `-auth router` из `/opt/etc/sadp-web.conf`.
-
-Откройте в браузере:
+Откройте:
 
 ```
 http://<LAN-IP-роутера>:8088/
 ```
 
-Например, `http://192.168.1.1:8088/`.
-
 ### 3. Установка без opkg (tar.gz)
 
 ```sh
 mkdir -p /tmp/sadp-web
-tar -xzf sadp-web-entware-0.5.5.tar.gz -C /tmp/sadp-web --strip-components=1
+tar -xzf sadp-web-entware-0.5.6.tar.gz -C /tmp/sadp-web --strip-components=1
 cd /tmp/sadp-web
 sh install.sh
 ```
 
-`install.sh` сам выберет aarch64/mipsel по `uname -m`, положит бинарник в
+`install.sh` из tar выберет aarch64/mipsel по `uname -m`, положит бинарник в
 `/opt/bin/sadp-web`, init-скрипт в `/opt/etc/init.d/S99sadp-web`, конфиг в
 `/opt/etc/sadp-web.conf` и запустит сервис. Удаление:
 
@@ -198,14 +241,14 @@ SADP_WEB_ARGS="-listen 0.0.0.0:8088 -auth admin:change-me"
 SADP_WEB_ARGS="-listen 0.0.0.0:8088 -debug"
 ```
 
-Пароль Basic Auth передаётся по HTTP без TLS, поэтому это защита от случайного
-доступа в LAN, а не от прослушивания сети. Не выставляйте порт в интернет.
+Пароль статического входа и сессионная cookie передаются по HTTP без TLS,
+поэтому это защита от случайного доступа в LAN, а не от прослушивания сети. Не выставляйте порт в интернет.
 
 ## Web UI и API
 
 - `GET /` — страница.
 - `GET /healthz` — `ok`; не требует входа и не содержит данных.
-- `GET /api/auth` — режим входа (`router`, `basic`, `none`).
+- `GET /api/auth` — режим входа (`router`, `static`, `none`).
 - `POST /api/login` — вход: `{"login":"...","password":"..."}`; при успехе
   ставит cookie `sadp_session` (12 часов). `POST /api/logout` завершает сессию.
 - `GET /api/devices` — текущее состояние, устройства, интерфейсы, статистика.
@@ -282,11 +325,11 @@ make packages
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.5' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.6' \
   -o dist/sadp-web-linux-arm64 .
 
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.5' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.6' \
   -o dist/sadp-web-linux-mipsle .
 ```
 
@@ -302,7 +345,7 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
 - Ручной скан в тестовой LAN: обнаружены два устройства Hikvision
   (`DS-KV6113-WPE1(C)` и `DS-KH6320-WTE1`) по ответам `<ProbeMatch>`;
   статистика `tx=15, rx=9, parsed=9`, после дедупликации — 2 устройства.
-- Проверены HTTP API, Basic Auth (401/401/200), `409` при повторном скане,
+- Проверены HTTP API, форма входа (401/401/200), `409` при повторном скане,
   экспорт CSV.
 - На реальном `DS-KH6320-WTE1` проверены `getsecurityquestion` (`Result=success`,
   список ID вопросов) и `update` с неверным паролем (`Result=PasswordError`):
@@ -379,11 +422,11 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
 - `-auth router` проверяет логин и пароль через локальный NDM `/auth`; это те
   же учётные записи, что у CLI и Web Panel Keenetic. Пароль не пишется в лог и
   не хранится, в кэше только SHA-256 от пары логин/пароль на 2 минуты.
-- Для `router`-входа Web UI показывает форму, а не браузерный Basic Auth.
-  Нужен пользователь Web Panel с тегом `http`; `root`/SSH-пароль NDM не
-  принимает. Сессия — случайный токен, не пароль; cookie только для этого
+- Для `router`- и `static`-входа Web UI показывает форму, а не браузерный
+  Basic Auth. Нужен пользователь Web Panel с тегом `http`; `root`/SSH-пароль
+  NDM не принимает. Сессия — случайный токен, не пароль; cookie только для этого
   origin и HttpOnly.
-- HTTP Basic Auth без TLS защищает только от случайного доступа в LAN; для
+- Вход по паролю без TLS защищает только от случайного доступа в LAN; для
   доступа извне используйте VPN, а не проброс порта.
 
 ## Как это устроено (кратко)

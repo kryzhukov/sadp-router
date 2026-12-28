@@ -13,30 +13,65 @@ import (
 	"sadp-web/internal/sadp"
 )
 
-func TestBasicAuth(t *testing.T) {
-	h := basicAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func TestStaticLoginSession(t *testing.T) {
+	s := &server{
+		sessions:   newSessionStore(),
+		authMode:   "static",
+		staticUser: "admin",
+		staticPass: "secret",
+	}
+	h := sessionAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok"))
-	}), "admin", "secret")
+	}), s.sessions)
 
 	for _, tc := range []struct {
 		name string
-		user string
-		pass string
+		body string
 		want int
 	}{
-		{"missing", "", "", http.StatusUnauthorized},
-		{"bad", "admin", "wrong", http.StatusUnauthorized},
-		{"good", "admin", "secret", http.StatusOK},
+		{"missing", `{}`, http.StatusBadRequest},
+		{"bad", `{"login":"admin","password":"wrong"}`, http.StatusUnauthorized},
+		{"good", `{"login":"admin","password":"secret"}`, http.StatusOK},
 	} {
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		if tc.user != "" || tc.pass != "" {
-			req.SetBasicAuth(tc.user, tc.pass)
-		}
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		req := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(tc.body))
+		s.apiLogin(rec, req)
 		if rec.Code != tc.want {
-			t.Fatalf("%s: code %d, want %d", tc.name, rec.Code, tc.want)
+			t.Fatalf("%s: login status %d, want %d", tc.name, rec.Code, tc.want)
 		}
+		if tc.want == http.StatusOK {
+			cookies := rec.Result().Cookies()
+			if len(cookies) != 1 || cookies[0].Name != "sadp_session" || cookies[0].Value == "" {
+				t.Fatalf("login did not set a session cookie: %#v", cookies)
+			}
+			req = httptest.NewRequest(http.MethodGet, "/api/devices", nil)
+			req.AddCookie(cookies[0])
+			rec = httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("session request status %d, want 200", rec.Code)
+			}
+		}
+	}
+
+	// No route may emit a Basic challenge; otherwise browsers open their native
+	// login dialog for the page or a missing favicon.
+	for _, path := range []string{"/", "/favicon.ico", "/api/session"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Header().Get("WWW-Authenticate") != "" {
+			t.Fatalf("%s emitted WWW-Authenticate: %q", path, rec.Header().Get("WWW-Authenticate"))
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/devices", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated API status %d, want 401", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("public index status %d, want 200", rec.Code)
 	}
 }
 
@@ -95,7 +130,7 @@ func TestRouterLoginSession(t *testing.T) {
 	defer ndm.Close()
 
 	s := &server{auth: ndmauth.New(ndm.URL), sessions: newSessionStore(), authMode: "router"}
-	h := routerSessionAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := sessionAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	}), s.sessions)
 
