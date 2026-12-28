@@ -5,8 +5,14 @@
 Роутер сам отправляет SADP-запрос в LAN и показывает найденные регистраторы,
 камеры и домофоны.
 
-> Только обнаружение. Программа не меняет IP-адреса, маски, пароли и не
-> активирует устройства. Она не является продуктом Hikvision.
+![SADP Router Web UI](../docs/screenshot.png)
+
+*Демонстрационный скриншот: три тестовых устройства, открыт диалог сброса по
+контрольным вопросам.*
+
+> Поиск и настройка: смена IP/маски/шлюза/DHCP, активация нового устройства,
+> сброс пароля по коду или контрольным вопросам. Операции записи выполняются
+> только после явного подтверждения в UI. Это не продукт Hikvision.
 
 ## Что умеет
 
@@ -19,6 +25,12 @@
   через который пришёл ответ.
 - Русский Web UI: таблица, фильтрация глазами по бейджам «видеорегистратор /
   домофон / устройство», раскрытие всех полей ответа, экспорт CSV/JSON.
+- Настройка устройства из UI: сеть (IPv4/IPv6, DHCP, HTTP/SDK-порты),
+  активация, сброс пароля по коду, чтение контрольных вопросов и сброс по трём
+  вопросам. Для активации и сброса используется тот же RSA/AES-обмен, что в
+  оригинальном SADP; для `update` — digest и `bSalt`-схема.
+- Все операции записи требуют подтверждения `confirm: "CONFIRM"` и пароль
+  устройства; пароль не сохраняется. Во время команды скан блокируется.
 - Web UI встроен в бинарник; внешние CDN, шрифты и JS не используются.
 - Авторизация учётными записями Keenetic CLI/Web Panel: `-auth router`.
   Пароль проверяется локальным NDM `/auth` и не сохраняется; подходит любой
@@ -33,17 +45,17 @@
 
 ## Готовые файлы
 
-Все файлы лежат в [`../dist`](../dist) (сборка версии `0.3.0`):
+Все файлы лежат в [`../dist`](../dist) (сборка версии `0.4.0`):
 
 | Файл | Что это |
 |---|---|
-| `sadp-web-linux-arm64` | статический ELF для `aarch64`, ~5.2 МБ |
-| `sadp-web-linux-mipsle` | статический ELF MIPS32 little-endian (softfloat), ~6.0 МБ |
-| `sadp-web_0.3.0_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
-| `sadp-web_0.3.0_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
-| `sadp-web_0.3.0_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
-| `sadp-web-entware-0.3.0.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
-| `sadp-web-0.3.0-src.tar.gz` | исходники и документация |
+| `sadp-web-linux-arm64` | статический ELF для `aarch64`, ~6.1 МБ |
+| `sadp-web-linux-mipsle` | статический ELF MIPS32 little-endian (softfloat), ~6.9 МБ |
+| `sadp-web_0.4.0_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
+| `sadp-web_0.4.0_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
+| `sadp-web_0.4.0_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
+| `sadp-web-entware-0.4.0.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
+| `sadp-web-0.4.0-src.tar.gz` | исходники и документация |
 | `SHA256SUMS` | контрольные суммы |
 
 Почему два mipsel-пакета: один и тот же softfloat-бинарник подходит и для
@@ -61,7 +73,7 @@ uname -m
 opkg print-architecture | grep -E 'aarch64|mipsel'
 ```
 
-- `aarch64` → `sadp-web_0.3.0_aarch64-3.10.ipk`
+- `aarch64` → `sadp-web_0.4.0_aarch64-3.10.ipk`
 - `mipsel` → `mipsel-3.4` или `mipselsf-3.4` (смотрите вывод `opkg`)
 
 ### 2. Установить через opkg
@@ -69,7 +81,7 @@ opkg print-architecture | grep -E 'aarch64|mipsel'
 Скопируйте нужный `.ipk` на роутер, например в `/tmp`:
 
 ```sh
-opkg install /tmp/sadp-web_0.3.0_aarch64-3.10.ipk
+opkg install /tmp/sadp-web_0.4.0_aarch64-3.10.ipk
 /opt/etc/init.d/S99sadp-web start
 ```
 
@@ -96,7 +108,7 @@ http://<LAN-IP-роутера>:8088/
 
 ```sh
 mkdir -p /tmp/sadp-web
-tar -xzf sadp-web-entware-0.3.0.tar.gz -C /tmp/sadp-web --strip-components=1
+tar -xzf sadp-web-entware-0.4.0.tar.gz -C /tmp/sadp-web --strip-components=1
 cd /tmp/sadp-web
 sh install.sh
 ```
@@ -181,6 +193,15 @@ SADP_WEB_ARGS="-listen 0.0.0.0:8088 -debug"
   Повторный запуск во время скана возвращает `409`.
 - `GET /api/export.csv` — CSV.
 - `GET /api/export.json` — JSON.
+- `POST /api/device/action` — одна операция для одного или нескольких MAC.
+  Тело: `{"action":"update|activate|reset|reset-questions|questions","mac":"...",
+  "password":"...","confirm":"CONFIRM", ...}`. Для `update` — объект `update`
+  (`ip`, `mask`, `gateway`, `dhcp`, `command_port`, `http_port`,
+  `sdk_over_tls_port`, `ipv6`, `ipv6_gateway`, `ipv6_mask_len`); для `reset` —
+  `code`; для `reset-questions` — `new_password` и три пары
+  `questions:[{"id":16,"answer":"..."}, ...]`. `questions` — только чтение,
+  подтверждение не требуется. Ответ содержит массив `results` с `ok`, `status`,
+  `error` и исходным XML.
 
 Страница сама запускает скан при открытии и опрашивает состояние раз в 650 мс.
 Кнопка «Найти устройства» запускает новый скан с выбранной длительностью.
@@ -199,11 +220,11 @@ make packages
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -ldflags '-s -w -X main.version=0.3.0' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.4.0' \
   -o ../dist/sadp-web-linux-arm64 .
 
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -trimpath -ldflags '-s -w -X main.version=0.3.0' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.4.0' \
   -o ../dist/sadp-web-linux-mipsle .
 ```
 
@@ -221,6 +242,9 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
   статистика `tx=15, rx=9, parsed=9`, после дедупликации — 2 устройства.
 - Проверены HTTP API, Basic Auth (401/401/200), `409` при повторном скане,
   экспорт CSV.
+- На реальном `DS-KH6320-WTE1` проверены `getsecurityquestion` (`Result=success`,
+  список ID вопросов) и `update` с неверным паролем (`Result=PasswordError`):
+  это подтверждает транспорт команд, XML и digest-схему без изменения настроек.
 - `mipsle`/`arm64` собраны статически; в `go version -m` подтверждены
   `CGO_ENABLED=0`, `GOARCH`, `GOMIPS=softfloat`.
 - Оба кросс-бинарника запущены под `qemu-user-static`: `-version`, `/healthz`
@@ -240,8 +264,14 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
   подсети на время скана, если его ещё нет.
 - Поддерживаются XML-ответы `ProbeMatch`/`Probe`. Legacy-бинарные SADP v1
   уведомления не разбираются; для типового поиска DVR/камер этого достаточно.
-- Не реализованы изменение IP, активация, сброс пароля, «мигание» и прочие
-  операции изменения — намеренно.
+- Реализованы `update`, `activate`, `reset` по коду, `reset-questions` и
+  `getsecurityquestion`. Остальные команды оригинального SADP (`SetMailBox`,
+  `SetHCPlatform`, `EHomeEnable`, `GUIDReset`, `MailReset`, `lamp`, `selfCheck`,
+  `diskLocate`, `ezvizUnbind`, обновление прошивки) пока не выведены в UI.
+- Сброс по контрольным вопросам требует три ID и ответа; ID берутся из
+  результата `questions`. Устройство принимает только три ответа.
+- Пароль устройства ограничен 16 символами на wire-уровне SADP; более длинные
+  пароли эта утилита не поддерживает (как и оригинальный XML-протокол).
 - Max 30 секунд на скан; одновременно выполняется только один скан.
 - UI не использует WebSocket: короткий polling проще и надёжнее на роутере.
 - `-auth router` проверяет логин и пароль через локальный NDM `/auth`; это те

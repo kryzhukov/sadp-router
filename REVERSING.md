@@ -1,7 +1,7 @@
 # Разбор SADP 3.0.4.9 и подтверждение протокола
 
 Цель — не скопировать UI, а выяснить сетевой обмен, необходимый для поиска
-устройств, и сделать маленький read-only аналог для Entware.
+устройств, и сделать маленький аналог для Entware, включая операции записи.
 
 ## Что анализировалось
 
@@ -167,14 +167,76 @@ supportModifyIPv6, WifiMAC, SupportEzvizUnbind, ...
 реальных устройств в репозитории есть UDP mock-тест
 `TestScanTarget` (`internal/sadp/scanner_test.go`).
 
-## Что не делалось
+## Операции записи
 
-- Не исследовались и не реализуются операции `update`, `activate`, сброс
-  пароля, `reset`, `MailReset`, `SetHCPlatform`, `ezvizUnbind` и т. п.
-- Не поддерживаются legacy-бинарные SADP v1 multicast-уведомления
-  (`CPacketAnalyzer::ParsePacket`, контрольная сумма `v1.0`); поиск идёт по
-  XML inquiry/ProbeMatch.
-- IPv6-транспорт не реализован; IPv6-поля только отображаются.
+В версии 0.4.0 добавлены команды, которые оригинальный SADP выполняет поверх
+того же UDP 37020. Все шаблоны и криптография сверены с `Sadp.dll`
+(`CIsDiscovery::SendUpdatePacket`, `EncryptPWByRandomStr`,
+`EncryptAnswerByRandomStr`, `SendSecQustionResetPWPacket`).
+
+### `update` — сеть
+
+```xml
+<Probe><Uuid>…</Uuid><Types>update</Types><PWErrorParse>true</PWErrorParse>
+<MAC>…</MAC><Password>…</Password><IPv4Address>…</IPv4Address>
+<CommandPort>8000</CommandPort><IPv4SubnetMask>…</IPv4SubnetMask>
+<IPv4Gateway>…</IPv4Gateway><IPv6Address>…</IPv6Address>
+<IPv6Gateway>…</IPv6Gateway><IPv6MaskLen>0</IPv6MaskLen>
+<DHCP>false</DHCP><HttpPort>80</HttpPort></Probe>
+```
+
+Пароль:
+
+- без `Salt` — `Base64(MD5(password))`;
+- с `Salt` — `MD5(hex(SHA256(login + salt + password)))`;
+- с `Salt` и `Salt2` — `MD5(hex(SHA256(login + salt2 + digest)))`.
+
+Для salted-устройств поле имеет вид
+`<Password bSalt="true">`, а plaintext 64 байта: 16-байтный digest, символ
+`;`, 36-байтный UUID операции и нули; AES-128-ECB с ключом digest, затем
+Base64. Это подтверждено декомпиляцией `SendUpdatePacket` и живым ответом
+`PasswordError` на неверный пароль.
+
+### `activate` — активация
+
+1. Клиент генерирует RSA-1024 и отправляет Base64 DER **public key** в
+   `exchangecode`.
+2. Устройство возвращает `Result=success` и `Code` — 128-байтный RSA
+   ciphertext.
+3. Клиент делает `RSA_private_decrypt` с PKCS#1 padding, получает 64 байта
+   случайных данных.
+4. AES-128-ECB: ключ — первые 16 байт, plaintext — первые 16 байт случайных
+   данных + пароль (до 16 байт), результат 32 байта, Base64.
+5. `activate` отправляет `<Password>` и ждёт `Result=success`.
+
+### `getsecurityquestion` и `AnswerReset`
+
+`getsecurityquestion` возвращает `<QuestionList>` с ID вопросов. Сброс
+принимает **ровно три** вопроса:
+
+```xml
+<Probe><Uuid>…</Uuid><MAC>…</MAC><Types>AnswerReset</Types>
+<QuestionList><Question><ID>16</ID><Answer>…</Answer><mark>true</mark></Question>…
+</QuestionList><Password>…</Password></Probe>
+```
+
+Из того же `exchangecode` берутся 64 случайных байта. Новый пароль шифруется
+как в `activate`; каждый ответ — AES-128-ECB с ключом `random[:16]`, затем
+Base64. Функции `EncryptAnswerByRandomStr` и `SendSecQustionResetPWPacket`
+показывают отдельные 16-байтные блоки и отсутствие CBC/IV.
+
+### Что осталось неподтверждённым
+
+- `SetMailBox`, `SetHCPlatform`, `SetVerificationCode`, `EHomeEnable`,
+  `GUIDReset`, `MailReset`, `lamp`, `selfCheck`, `diskLocate`,
+  `ezvizUnbind`, `restoreInactive` и обновление прошивки не выведены в UI.
+  Для части из них в `Sadp.dll` есть шаблоны и тот же RSA/AES-обмен, но
+  end-to-end на живом устройстве они не проверялись.
+- Legacy-бинарные SADP v1 multicast-уведомления (`CPacketAnalyzer::ParsePacket`,
+  контрольная сумма `v1.0`) не поддерживаются; поиск идёт по XML
+  inquiry/ProbeMatch.
+- IPv6-транспорт не реализован; IPv6-поля только отображаются и передаются в
+  `update` как параметры.
 
 ## Авторизация Keenetic (NDM `/auth`)
 

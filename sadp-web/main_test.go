@@ -121,3 +121,34 @@ func TestRouterBasicAuth(t *testing.T) {
 		}
 	}
 }
+
+func TestDeviceActionRequiresConfirmation(t *testing.T) {
+	s := &server{scanner: sadp.NewScanner(sadp.Options{Duration: time.Second})}
+	body := `{"action":"activate","mac":"AA:BB:CC:DD:EE:FF","password":"admin123"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/device/action", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	s.apiDeviceAction(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("code %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDeviceActionUnknownDevice(t *testing.T) {
+	s := &server{scanner: sadp.NewScanner(sadp.Options{Duration: time.Second})}
+	body := `{"action":"questions","mac":"AA:BB:CC:DD:EE:FF"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/device/action", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	s.apiDeviceAction(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Results []deviceActionResult `json:"results"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Results) != 1 || got.Results[0].Error == "" {
+		t.Fatalf("results = %#v", got.Results)
+	}
+}

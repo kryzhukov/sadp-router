@@ -115,6 +115,32 @@
   .kv b{display:block;color:var(--muted);font-weight:500;font-size:10px;text-transform:uppercase;letter-spacing:.7px;margin-bottom:3px;word-break:break-word}
   .kv span{word-break:break-all}
   footer{margin-top:34px;color:var(--muted);font-size:11px;line-height:1.7;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+
+  .row-actions{flex-wrap:wrap}
+  button.act{color:var(--cyan);border-color:rgba(69,214,208,.35)}
+  button.danger{color:#ffc7c7;border-color:rgba(255,107,107,.35)}
+  dialog{
+    width:min(720px,calc(100vw - 24px));border:1px solid var(--line2);border-radius:18px;
+    background:linear-gradient(180deg,#142932,#0d1a20);color:var(--text);padding:0;
+    box-shadow:0 30px 90px rgba(0,0,0,.65)
+  }
+  dialog::backdrop{background:rgba(2,8,10,.72);backdrop-filter:blur(3px)}
+  .dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:20px 22px 12px;border-bottom:1px solid var(--line)}
+  .dialog-head h2{margin:0;font-size:17px}
+  .dialog-head .muted{margin-top:4px}
+  .dialog-body{padding:18px 22px;display:flex;flex-direction:column;gap:14px;max-height:70vh;overflow:auto}
+  .field{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted)}
+  .field input,.field select{width:100%;background:#0b171c;border:1px solid var(--line2);border-radius:10px;padding:10px 12px;color:var(--text);font:inherit}
+  .field input:focus,.field select:focus{border-color:var(--cyan2);outline:none}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .check{display:flex;gap:9px;align-items:flex-start;font-size:12px;color:var(--muted);line-height:1.45}
+  .check input{margin-top:2px}
+  .dialog-foot{display:flex;justify-content:flex-end;gap:10px;padding:14px 22px 20px;border-top:1px solid var(--line)}
+  .result{border:1px solid var(--line2);border-radius:11px;padding:11px 13px;font-size:12px;line-height:1.5;word-break:break-word}
+  .result.ok{border-color:rgba(104,211,145,.45);background:rgba(104,211,145,.08)}
+  .result.bad{border-color:rgba(255,107,107,.45);background:rgba(255,107,107,.08)}
+  .hidden{display:none !important}
+  @media (max-width:620px){.form-grid{grid-template-columns:1fr}.dialog-body{padding:16px}}
   @media (max-width:980px){.hero{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,1fr)}}
   @media (max-width:560px){.wrap{padding:18px 14px 48px}.grid{grid-template-columns:1fr 1fr;padding:12px}.controls,.side{padding:16px}th,td{padding:11px 10px}}
 </style>
@@ -173,9 +199,70 @@
   <div id="errorBox"></div>
   <div id="results"></div>
 
+
+  <dialog id="actionDialog">
+    <form id="actionForm" method="dialog">
+      <div class="dialog-head">
+        <div><h2 id="actionTitle">Настройка устройства</h2><div id="actionDevice" class="muted"></div></div>
+        <button type="button" class="iconbtn" id="actionClose">закрыть</button>
+      </div>
+      <div class="dialog-body">
+        <label class="field">Действие
+          <select id="actionType">
+            <option value="update">Изменить сетевые параметры</option>
+            <option value="activate">Активировать устройство</option>
+            <option value="reset">Сбросить пароль по коду</option>
+            <option value="reset-questions">Сбросить по контрольным вопросам</option>
+            <option value="questions">Прочитать контрольные вопросы</option>
+          </select>
+        </label>
+        <div id="passwordFields" class="form-grid">
+          <label class="field">Пароль устройства
+            <input id="actionPassword" type="password" maxlength="16" autocomplete="current-password" placeholder="admin">
+          </label>
+          <label class="field hidden" id="confirmPasswordField">Повтор пароля
+            <input id="actionPassword2" type="password" maxlength="16" autocomplete="new-password">
+          </label>
+        </div>
+        <div id="updateFields" class="form-grid">
+          <label class="field">IPv4-адрес<input id="upIp" inputmode="decimal"></label>
+          <label class="field">Маска<input id="upMask" inputmode="decimal"></label>
+          <label class="field">Шлюз<input id="upGateway" inputmode="decimal"></label>
+          <label class="field">HTTP-порт<input id="upHttp" inputmode="numeric" placeholder="80"></label>
+          <label class="field">SDK / command-порт<input id="upCmd" inputmode="numeric" placeholder="8000"></label>
+          <label class="field">SDK over TLS<input id="upTls" inputmode="numeric" placeholder="0"></label>
+          <label class="field">IPv6-адрес<input id="upIp6" placeholder="не задан"></label>
+          <label class="field">IPv6-шлюз<input id="upGw6" placeholder="не задан"></label>
+          <label class="field">IPv6 mask length<input id="upMask6" inputmode="numeric" placeholder="0"></label>
+        </div>
+        <label class="check hidden" id="dhcpField"><input id="upDhcp" type="checkbox"> Получать IP по DHCP</label>
+        <label class="field hidden" id="resetField">Код сброса
+          <input id="actionCode" autocomplete="off" placeholder="код из письма / SADP">
+        </label>
+        <div id="questionsResetFields" class="hidden">
+          <div class="muted">Сначала выберите «Прочитать контрольные вопросы», затем введите три ID и ответа. Новый пароль — 8–16 символов.</div>
+          <div class="form-grid">
+            <label class="field">ID вопроса 1<input id="q1id" inputmode="numeric"></label>
+            <label class="field">Ответ 1<input id="q1ans" autocomplete="off"></label>
+            <label class="field">ID вопроса 2<input id="q2id" inputmode="numeric"></label>
+            <label class="field">Ответ 2<input id="q2ans" autocomplete="off"></label>
+            <label class="field">ID вопроса 3<input id="q3id" inputmode="numeric"></label>
+            <label class="field">Ответ 3<input id="q3ans" autocomplete="off"></label>
+          </div>
+          <label class="field" style="margin-top:10px">Новый пароль<input id="newPassword" type="password" maxlength="16" autocomplete="new-password"></label>
+        </div>
+        <label class="check" id="confirmField"><input id="actionConfirm" type="checkbox"> Подтверждаю изменение настроек устройства. Операция может прервать связь с регистратором.</label>
+        <div id="actionResult" class="hidden"></div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="ghost" id="actionCancel">Отмена</button>
+        <button type="submit" class="primary" id="actionSubmit">Выполнить</button>
+      </div>
+    </form>
+  </dialog>
   <footer>
-    <div>Только обнаружение: IP, MAC, модель, прошивка, порты. Настройки устройств не изменяются.<br>
-    Работает локально на Keenetic / Entware. Порт Web UI: 8088.</div>
+    <div>Поиск и настройка Hikvision / HiLook: сеть, активация, перезагрузка, сброс.<br>
+    Работает локально на Keenetic / Entware. Порт Web UI: 8088. Изменения применяются только после подтверждения.</div>
     <div id="version" class="mono"></div>
   </footer>
 </div>
@@ -186,6 +273,8 @@ const $ = (id) => document.getElementById(id);
 let polling = null;
 let lastScanStarted = 0;
 let expanded = new Set();
+let devicesByMac = new Map();
+let activeDevice = null;
 
 function esc(v){
   return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
@@ -234,6 +323,7 @@ function render(data){
   const errs = data.errors || [];
   $("errorBox").innerHTML = errs.length ? `<div class="error">${errs.map(esc).join("<br>")}</div>` : "";
   const devs = data.devices || [];
+  devicesByMac = new Map(devs.filter(d => d.mac).map(d => [String(d.mac).toUpperCase(), d]));
   $("foundLine").textContent = devs.length
     ? `${devs.length} устройств · последний скан ${data.finished_at ? new Date(data.finished_at).toLocaleTimeString("ru-RU") : "сейчас"}`
     : (busy ? "Ищем ответы в LAN…" : "Устройства не найдены. Проверьте, что регистратор в той же LAN.");
@@ -253,7 +343,7 @@ function render(data){
       <td>${esc(d.firmware || "—")}<div class="muted">${esc(d.dsp_version || "")}</div></td>
       <td><span class="pill ${/true|1/.test(d.activated||"") ? "ok" : "warn"}">${esc(boolRu(d.activated))}</span><div class="muted" style="margin-top:5px">DHCP: ${esc(d.dhcp || "—")}</div></td>
       <td><div class="mono">HTTP ${esc(d.http_port || "80")} · SDK ${esc(d.command_port || "—")}</div><div class="muted">${esc(d.ipv4_gateway || "")}</div></td>
-      <td><div class="row-actions"><a class="iconbtn" href="${esc(httpLink(d))}" target="_blank" rel="noreferrer">открыть</a><button class="iconbtn" data-toggle="${esc(key)}">${open?"свернуть":"детали"}</button></div></td>
+      <td><div class="row-actions"><a class="iconbtn" href="${esc(httpLink(d))}" target="_blank" rel="noreferrer">открыть</a><button class="iconbtn act" data-action="configure" data-mac="${esc(d.mac)}" ${d.mac?"":"disabled"}>настроить</button><button class="iconbtn" data-toggle="${esc(key)}">${open?"свернуть":"детали"}</button></div></td>
     </tr>`;
     if (!open) return main;
     const fields = Object.entries(d.raw || {}).sort(([a],[b]) => a.localeCompare(b));
@@ -272,6 +362,140 @@ function render(data){
     refresh();
   }));
 }
+
+
+function syncActionFields(){
+  const a = $("actionType").value;
+  $("updateFields").classList.toggle("hidden", a !== "update");
+  $("dhcpField").classList.toggle("hidden", a !== "update");
+  $("passwordFields").classList.toggle("hidden", a === "reset" || a === "reset-questions" || a === "questions");
+  $("confirmPasswordField").classList.toggle("hidden", a !== "activate");
+  $("resetField").classList.toggle("hidden", a !== "reset");
+  $("questionsResetFields").classList.toggle("hidden", a !== "reset-questions");
+  $("confirmField").classList.toggle("hidden", a === "questions");
+  $("actionSubmit").textContent = a === "questions" ? "Прочитать" : "Выполнить";
+}
+function openAction(mac){
+  const d = devicesByMac.get(String(mac || "").toUpperCase());
+  if (!d) return;
+  activeDevice = d;
+  $("actionResult").classList.add("hidden");
+  $("actionResult").textContent = "";
+  $("actionTitle").textContent = "Настройка устройства";
+  $("actionDevice").textContent = `${d.ip || "—"} · ${d.mac || "—"} · ${d.model || "Hikvision"}`;
+  $("actionType").value = String(d.activated).toLowerCase() === "false" ? "activate" : "update";
+  $("actionPassword").value = "";
+  $("actionPassword2").value = "";
+  $("actionCode").value = "";
+  ["q1id","q1ans","q2id","q2ans","q3id","q3ans","newPassword"].forEach(id => { $(id).value = ""; });
+  $("actionConfirm").checked = false;
+  $("upIp").value = d.ip || "";
+  $("upMask").value = d.ipv4_mask || "255.255.255.0";
+  $("upGateway").value = d.ipv4_gateway || "";
+  $("upHttp").value = d.http_port || "80";
+  $("upCmd").value = d.command_port || "8000";
+  $("upTls").value = d.sdk_over_tls_port || "";
+  $("upIp6").value = d.ipv6 || "";
+  $("upGw6").value = d.ipv6_gateway || "";
+  $("upMask6").value = d.ipv6_mask_len || "0";
+  $("upDhcp").checked = String(d.dhcp).toLowerCase() === "true";
+  syncActionFields();
+  $("actionDialog").showModal();
+}
+async function submitAction(ev){
+  ev.preventDefault();
+  if (!activeDevice) return;
+  const action = $("actionType").value;
+  const password = $("actionPassword").value;
+  if (action !== "questions" && action !== "reset" && action !== "reset-questions"){
+    if (!password){ showActionResult(false, "Введите пароль устройства"); return; }
+    if (password.length > 16){ showActionResult(false, "Пароль не длиннее 16 символов"); return; }
+  }
+  if (action === "activate"){
+    if (password.length < 8){ showActionResult(false, "Пароль активации: 8–16 символов"); return; }
+    if (password !== $("actionPassword2").value){ showActionResult(false, "Пароли не совпадают"); return; }
+  }
+  if (action !== "questions" && !$("actionConfirm").checked){
+    showActionResult(false, "Поставьте подтверждение операции"); return;
+  }
+  if (action === "reset" && !$("actionCode").value.trim()){
+    showActionResult(false, "Введите код сброса"); return;
+  }
+  if (action === "reset-questions"){
+    const qs = [
+      {id: Number($("q1id").value), answer: $("q1ans").value},
+      {id: Number($("q2id").value), answer: $("q2ans").value},
+      {id: Number($("q3id").value), answer: $("q3ans").value}
+    ];
+    if (qs.some(q => !q.id || !q.answer.trim())){ showActionResult(false, "Заполните три ID и ответа"); return; }
+    if ($("newPassword").value.length < 8){ showActionResult(false, "Новый пароль: 8–16 символов"); return; }
+  }
+  const payload = {
+    action,
+    mac: activeDevice.mac,
+    confirm: $("actionConfirm").checked ? "CONFIRM" : "",
+    password
+  };
+  if (action === "reset") payload.code = $("actionCode").value.trim();
+  if (action === "reset-questions"){
+    payload.new_password = $("newPassword").value;
+    payload.questions = [
+      {id: Number($("q1id").value), answer: $("q1ans").value},
+      {id: Number($("q2id").value), answer: $("q2ans").value},
+      {id: Number($("q3id").value), answer: $("q3ans").value}
+    ];
+  }
+  if (action === "update"){
+    payload.update = {
+      ip: $("upIp").value.trim(),
+      mask: $("upMask").value.trim(),
+      gateway: $("upGateway").value.trim(),
+      dhcp: $("upDhcp").checked,
+      command_port: Number($("upCmd").value || 8000),
+      http_port: Number($("upHttp").value || 0),
+      sdk_over_tls_port: Number($("upTls").value || 0),
+      ipv6: $("upIp6").value.trim(),
+      ipv6_gateway: $("upGw6").value.trim(),
+      ipv6_mask_len: Number($("upMask6").value || 0)
+    };
+  }
+  $("actionSubmit").disabled = true;
+  $("actionSubmit").textContent = "Выполняется…";
+  try{
+    const r = await fetch("/api/device/action", {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+    const rows = data.results || [];
+    const bad = rows.filter(x => !x.ok);
+    const text = rows.map(x => `${x.mac}: ${x.ok ? "успешно" : (x.error || x.status || "ошибка")}`).join("\n");
+    showActionResult(bad.length === 0, text || "Готово");
+    if (bad.length === 0){
+      setTimeout(refresh, 700);
+      setTimeout(refresh, 2600);
+    }
+  }catch(e){
+    showActionResult(false, e.message);
+  }finally{
+    $("actionSubmit").disabled = false;
+    syncActionFields();
+  }
+}
+function showActionResult(ok, text){
+  const box = $("actionResult");
+  box.classList.remove("hidden","ok","bad");
+  box.classList.add(ok ? "ok" : "bad");
+  box.textContent = text;
+}
+$("actionType").addEventListener("change", syncActionFields);
+$("actionClose").addEventListener("click", () => $("actionDialog").close());
+$("actionCancel").addEventListener("click", () => $("actionDialog").close());
+$("actionForm").addEventListener("submit", submitAction);
+$("results").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-action='configure']");
+  if (b) openAction(b.getAttribute("data-mac"));
+});
 
 async function refresh(){
   clearTimeout(polling);

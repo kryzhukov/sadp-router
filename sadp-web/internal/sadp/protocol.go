@@ -56,6 +56,8 @@ type Device struct {
 	SDKOverTLSPort  string            `json:"sdk_over_tls_port,omitempty"`
 	IPv4Gateway     string            `json:"ipv4_gateway,omitempty"`
 	IPv4Mask        string            `json:"ipv4_mask,omitempty"`
+	Salt            string            `json:"salt,omitempty"`
+	Salt2           string            `json:"salt2,omitempty"`
 	IPv6Gateway     string            `json:"ipv6_gateway,omitempty"`
 	AnalogChannels  string            `json:"analog_channels,omitempty"`
 	DigitalChannels string            `json:"digital_channels,omitempty"`
@@ -66,16 +68,19 @@ type Device struct {
 	Raw             map[string]string `json:"raw,omitempty"`
 }
 
-// ParseResponse accepts an XML inquiry response, optionally preceded by bytes
-// from a legacy SADP packet, and returns a normalized device. It only accepts
-// Probe-shaped payloads; arbitrary XML is not treated as a device.
-func ParseResponse(payload []byte, src net.IP) (*Device, bool) {
+// ParseFields returns the flat XML fields of a SADP Probe/ProbeMatch reply.
+// It is shared by inquiry parsing and by command replies, which use the same
+// envelope but different result elements.
+func ParseFields(payload []byte) (map[string]string, bool) {
+	fields, _, ok := parseProbeFields(payload)
+	return fields, ok
+}
+
+func parseProbeFields(payload []byte) (map[string]string, string, bool) {
 	payload = bytes.TrimSpace(bytes.Trim(payload, "\x00"))
 	if len(payload) == 0 {
-		return nil, false
+		return nil, "", false
 	}
-	// Some firmware prepends a small binary notification header. Find the XML
-	// root rather than assuming the datagram starts at byte zero.
 	root := ""
 	if i := bytes.Index(payload, []byte("<ProbeMatch")); i >= 0 {
 		payload, root = payload[i:], "ProbeMatch"
@@ -83,13 +88,11 @@ func ParseResponse(payload []byte, src net.IP) (*Device, bool) {
 		payload, root = payload[i:], "Probe"
 	}
 	if root == "" {
-		return nil, false
+		return nil, "", false
 	}
-	// A few devices terminate the XML with a NUL or trailing binary bytes.
 	if i := bytes.LastIndexByte(payload, '>'); i >= 0 {
 		payload = payload[:i+1]
 	}
-
 	dec := xml.NewDecoder(bytes.NewReader(payload))
 	fields := map[string]string{}
 	inProbe := false
@@ -122,6 +125,17 @@ func ParseResponse(payload []byte, src net.IP) (*Device, bool) {
 		}
 	}
 	if len(fields) == 0 {
+		return nil, "", false
+	}
+	return fields, root, true
+}
+
+// ParseResponse accepts an XML inquiry response, optionally preceded by bytes
+// from a legacy SADP packet, and returns a normalized device. It only accepts
+// Probe-shaped payloads; arbitrary XML is not treated as a device.
+func ParseResponse(payload []byte, src net.IP) (*Device, bool) {
+	fields, _, ok := parseProbeFields(payload)
+	if !ok {
 		return nil, false
 	}
 	ip := get(fields, "IPv4Address", "IPAddress", "IP")
@@ -154,6 +168,8 @@ func ParseResponse(payload []byte, src net.IP) (*Device, bool) {
 		SDKOverTLSPort:  get(fields, "SDKOverTLSPort"),
 		IPv4Gateway:     get(fields, "IPv4Gateway"),
 		IPv4Mask:        get(fields, "IPv4SubnetMask"),
+		Salt:            get(fields, "Salt"),
+		Salt2:           get(fields, "Salt2"),
 		IPv6Gateway:     get(fields, "IPv6Gateway"),
 		AnalogChannels:  get(fields, "AnalogChannelNum"),
 		DigitalChannels: get(fields, "DigitalChannelNum"),

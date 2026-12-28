@@ -1,0 +1,41 @@
+package sadp
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestBuildUpdateSalted(t *testing.T) {
+	packet := string(buildUpdate("UUID-1", "AA:BB:CC:DD:EE:FF", "cipher", true, UpdateRequest{
+		IP: "192.168.1.10", Mask: "255.255.255.0", Gateway: "192.168.1.1", DHCP: true,
+		CommandPort: 8000, HTTPPort: 80,
+	}))
+	for _, want := range []string{"<Types>update</Types>", `<Password bSalt="true">cipher</Password>`, "<DHCP>true</DHCP>", "<IPv4Address>192.168.1.10</IPv4Address>", "<HttpPort>80</HttpPort>"} {
+		if !strings.Contains(packet, want) {
+			t.Fatalf("missing %q in %s", want, packet)
+		}
+	}
+}
+
+func TestBuildAnswerReset(t *testing.T) {
+	packet := string(buildAnswerReset("UUID-1", "AA:BB:CC:DD:EE:FF", []QuestionAnswer{
+		{ID: 16, Answer: "a1"}, {ID: 17, Answer: "a2"}, {ID: 18, Answer: "a3"},
+	}, "cipher"))
+	if !strings.Contains(packet, "<Types>AnswerReset</Types>") || !strings.Contains(packet, "<Password>cipher</Password>") {
+		t.Fatalf("packet = %s", packet)
+	}
+	if strings.Count(packet, "<Question>") != 3 || strings.Count(packet, "<mark>true</mark>") != 3 {
+		t.Fatalf("question count = %s", packet)
+	}
+}
+
+func TestUpdateRequestValidation(t *testing.T) {
+	bad := UpdateRequest{IP: "not-an-ip", Mask: "255.255.255.0", CommandPort: 8000}
+	if bad.validate() == nil {
+		t.Fatal("invalid IPv4 accepted")
+	}
+	good := UpdateRequest{IP: "192.168.1.10", Mask: "255.255.255.0", Gateway: "192.168.1.1", CommandPort: 8000}
+	if err := good.validate(); err != nil {
+		t.Fatal(err)
+	}
+}

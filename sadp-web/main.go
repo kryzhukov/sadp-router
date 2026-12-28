@@ -26,7 +26,7 @@ import (
 //go:embed web/index.html
 var webAssets embed.FS
 
-var version = "0.3.0"
+var version = "0.4.0"
 
 type server struct {
 	scanner *sadp.Scanner
@@ -74,6 +74,7 @@ func main() {
 	mux.HandleFunc("GET /api/status", srv.apiStatus)
 	mux.HandleFunc("GET /api/devices", srv.apiDevices)
 	mux.HandleFunc("POST /api/scan", srv.apiScan)
+	mux.HandleFunc("POST /api/device/action", srv.apiDeviceAction)
 	mux.HandleFunc("GET /api/export.json", srv.apiExportJSON)
 	mux.HandleFunc("GET /api/export.csv", srv.apiExportCSV)
 	mux.HandleFunc("GET /", srv.index)
@@ -281,4 +282,125 @@ func routerBasicAuth(next http.Handler, v *ndmauth.Validator) http.Handler {
 func challenge(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", `Basic realm="SADP Router (Keenetic CLI)"`)
 	http.Error(w, "authentication required", http.StatusUnauthorized)
+}
+
+type deviceActionRequest struct {
+	Action      string                `json:"action"`
+	MAC         string                `json:"mac"`
+	MACs        []string              `json:"macs"`
+	Password    string                `json:"password"`
+	NewPassword string                `json:"new_password"`
+	Code        string                `json:"code"`
+	Questions   []sadp.QuestionAnswer `json:"questions"`
+	Confirm     string                `json:"confirm"`
+	Update      *sadp.UpdateRequest   `json:"update"`
+}
+
+type deviceActionResult struct {
+	MAC    string `json:"mac"`
+	OK     bool   `json:"ok"`
+	Status string `json:"status,omitempty"`
+	Error  string `json:"error,omitempty"`
+	Raw    string `json:"raw,omitempty"`
+}
+
+func (s *server) apiDeviceAction(w http.ResponseWriter, r *http.Request) {
+	var req deviceActionRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	req.Action = strings.ToLower(strings.TrimSpace(req.Action))
+	readOnly := req.Action == "questions"
+	if !readOnly && req.Confirm != "CONFIRM" {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": `confirmation required: send "confirm":"CONFIRM"`})
+		return
+	}
+	macs := req.MACs
+	if len(macs) == 0 && req.MAC != "" {
+		macs = []string{req.MAC}
+	}
+	if len(macs) == 0 {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mac or macs is required"})
+		return
+	}
+	if len(macs) > 32 {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "at most 32 devices per request"})
+		return
+	}
+	if !readOnly && req.Action != "reset" && req.Action != "reset-questions" && (req.Password == "" || len(req.Password) > 16) {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password must be 1..16 characters"})
+		return
+	}
+	if req.Action == "activate" && (len(req.Password) < 8 || len(req.Password) > 16) {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "activation password must be 8..16 characters"})
+		return
+	}
+	if req.Action == "update" && req.Update == nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "update settings are required"})
+		return
+	}
+	if req.Action == "reset" && strings.TrimSpace(req.Code) == "" {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "reset code is required"})
+		return
+	}
+	if req.Action == "reset-questions" {
+		if len(req.Questions) != 3 {
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "exactly three security questions are required"})
+			return
+		}
+		if len(req.NewPassword) < 8 || len(req.NewPassword) > 16 {
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "new password must be 8..16 characters"})
+			return
+		}
+	}
+
+	devices := map[string]sadp.Device{}
+	for _, d := range s.scanner.Snapshot().Devices {
+		devices[strings.ToUpper(d.MAC)] = d
+	}
+	results := make([]deviceActionResult, 0, len(macs))
+	for _, mac := range macs {
+		dev, ok := devices[strings.ToUpper(strings.TrimSpace(mac))]
+		if !ok {
+			results = append(results, deviceActionResult{MAC: mac, Error: "device not found; scan again"})
+			continue
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		var reply *sadp.CommandReply
+		var err error
+		switch req.Action {
+		case "update":
+			reply, err = s.scanner.UpdateNetwork(ctx, dev, req.Password, *req.Update)
+		case "activate":
+			reply, err = s.scanner.Activate(ctx, dev, req.Password)
+		case "reset":
+			reply, err = s.scanner.ResetByCode(ctx, dev, req.Code)
+		case "reset-questions":
+			reply, err = s.scanner.ResetByQuestions(ctx, dev, req.NewPassword, req.Questions)
+		case "questions":
+			reply, err = s.scanner.SecurityQuestions(ctx, dev)
+		default:
+			cancel()
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown action"})
+			return
+		}
+		cancel()
+		res := deviceActionResult{MAC: dev.MAC}
+		if reply != nil {
+			res.Status = reply.Status
+			res.Raw = reply.Raw
+			res.OK = err == nil && reply.OK()
+		}
+		if err != nil {
+			res.Error = err.Error()
+		} else if reply != nil && !reply.OK() {
+			res.Error = "device rejected the command: " + reply.Status
+		}
+		if res.OK {
+			res.Error = ""
+		}
+		results = append(results, res)
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "results": results})
 }

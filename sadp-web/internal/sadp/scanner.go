@@ -56,6 +56,7 @@ type Scanner struct {
 	opts Options
 
 	mu          sync.RWMutex
+	commandMu   sync.Mutex
 	devices     map[string]*Device
 	ifaces      []Iface
 	errors      []string
