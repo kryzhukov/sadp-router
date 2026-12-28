@@ -7,7 +7,7 @@ import io
 import os
 import tarfile
 
-VERSION = "0.5.7"
+VERSION = "0.5.8"
 
 
 def tar_gz(entries):

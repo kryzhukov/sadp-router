@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"time"
 )
 
@@ -34,12 +35,12 @@ func decodeNDW4Data(raw string, target any) error {
 	return json.Unmarshal(decoded, target)
 }
 
-func (v *Validator) ndw4Request(ctx context.Context, client *http.Client, method, body, origin, originHost string) (*http.Response, error) {
+func (v *Validator) ndw4Request(ctx context.Context, client *http.Client, method, body, origin, originHost, endpoint string) (*http.Response, error) {
 	var reader io.Reader
 	if body != "" {
 		reader = bytes.NewReader([]byte(body))
 	}
-	req, err := http.NewRequestWithContext(ctx, method, v.endpoint, reader)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +59,34 @@ func (v *Validator) ndw4Request(ctx context.Context, client *http.Client, method
 }
 
 func (v *Validator) authenticateNDW4(login, password, origin, originHost string) bool {
+	if v.authenticateNDW4At(login, password, origin, originHost, v.endpoint) {
+		return true
+	}
+	// A Web Panel with security-level public rejects plain HTTP /auth with
+	// 403 "insufficient security level", even for a loopback request.  The
+	// same service is available over HTTPS with the router's self-signed
+	// certificate, so retry there before declaring the credentials invalid.
+	if alt, ok := httpEndpointForHost(v.endpoint, originHost); ok {
+		if v.authenticateNDW4At(login, password, origin, originHost, alt) {
+			return true
+		}
+	}
+	return false
+}
+
+func httpEndpointForHost(endpoint, originHost string) (string, bool) {
+	if originHost == "" {
+		return "", false
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" || u.Host == originHost {
+		return "", false
+	}
+	u.Host = originHost
+	return u.String(), true
+}
+
+func (v *Validator) authenticateNDW4At(login, password, origin, originHost, endpoint string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	jar, _ := cookiejar.New(nil)
@@ -66,7 +95,7 @@ func (v *Validator) authenticateNDW4(login, password, origin, originHost string)
 	// The Web Panel starts with a GET to obtain the NDW4 session cookie and
 	// the advertised endpoint/data; some NDMS builds require that cookie on
 	// the following JSON phases.
-	resp, err := v.ndw4Request(ctx, client, http.MethodGet, "", origin, originHost)
+	resp, err := v.ndw4Request(ctx, client, http.MethodGet, "", origin, originHost, endpoint)
 	if err != nil {
 		log.Printf("auth: NDM NDW4 GET failed: %v", err)
 		return false
@@ -81,7 +110,7 @@ func (v *Validator) authenticateNDW4(login, password, origin, originHost string)
 	clientNonceB64 := base64.StdEncoding.EncodeToString(clientNonce)
 
 	phase1, _ := json.Marshal(map[string]string{"login": login, "nonce": clientNonceB64})
-	resp, err = v.ndw4Request(ctx, client, http.MethodPost, string(phase1), origin, originHost)
+	resp, err = v.ndw4Request(ctx, client, http.MethodPost, string(phase1), origin, originHost, endpoint)
 	if err != nil {
 		log.Printf("auth: NDM NDW4 phase 1 failed: %v", err)
 		return false
@@ -122,7 +151,7 @@ func (v *Validator) authenticateNDW4(login, password, origin, originHost string)
 		"nonce": data.Nonce,
 		"proof": base64.StdEncoding.EncodeToString(clientProof),
 	})
-	resp, err = v.ndw4Request(ctx, client, http.MethodPost, string(phase2), origin, originHost)
+	resp, err = v.ndw4Request(ctx, client, http.MethodPost, string(phase2), origin, originHost, endpoint)
 	if err != nil {
 		log.Printf("auth: NDM NDW4 phase 2 failed: %v", err)
 		return false
@@ -153,7 +182,7 @@ func (v *Validator) authenticateNDW4(login, password, origin, originHost string)
 		"nonce":           data.Nonce,
 		"signature-proof": base64.StdEncoding.EncodeToString(phase3Proof),
 	})
-	resp, err = v.ndw4Request(ctx, client, http.MethodPost, string(phase3), origin, originHost)
+	resp, err = v.ndw4Request(ctx, client, http.MethodPost, string(phase3), origin, originHost, endpoint)
 	if err != nil {
 		log.Printf("auth: NDM NDW4 phase 3 failed: %v", err)
 		return false

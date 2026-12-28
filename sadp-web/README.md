@@ -69,17 +69,17 @@
 
 ## Готовые файлы
 
-Все файлы лежат в [`../dist`](../dist) (сборка версии `0.5.7`):
+Все файлы лежат в [`../dist`](../dist) (сборка версии `0.5.8`):
 
 | Файл | Что это |
 |---|---|
 | `sadp-web-linux-arm64` | статический ELF для `aarch64`, ~6.1 МБ |
 | `sadp-web-linux-mipsle` | статический ELF MIPS32 little-endian (softfloat), ~6.9 МБ |
-| `sadp-web_0.5.7_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
-| `sadp-web_0.5.7_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
-| `sadp-web_0.5.7_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
-| `sadp-web-entware-0.5.7.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
-| `sadp-web-0.5.7-src.tar.gz` | исходники и документация |
+| `sadp-web_0.5.8_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
+| `sadp-web_0.5.8_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
+| `sadp-web_0.5.8_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
+| `sadp-web-entware-0.5.8.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
+| `sadp-web-0.5.8-src.tar.gz` | исходники и документация |
 | `sadp-web-aarch64.ipk` | стабильное имя для `install.sh` (та же сборка aarch64) |
 | `sadp-web-mipsel.ipk` | стабильное имя для `install.sh` (mipsel) |
 | `sadp-web-mipselsf.ipk` | стабильное имя для `install.sh` (mipselsf) |
@@ -136,7 +136,7 @@ sh /tmp/install-sadp.sh --uninstall
 на роутер и поставьте:
 
 ```sh
-opkg install /tmp/sadp-web_0.5.7_aarch64-3.10.ipk
+opkg install /tmp/sadp-web_0.5.8_aarch64-3.10.ipk
 /opt/etc/init.d/S99sadp-web start
 ```
 
@@ -146,9 +146,9 @@ opkg install /tmp/sadp-web_0.5.7_aarch64-3.10.ipk
 opkg print-architecture | grep -E 'aarch64|mipsel'
 ```
 
-- `aarch64-3.10` → `sadp-web_0.5.7_aarch64-3.10.ipk`
-- `mipsel-3.4` → `sadp-web_0.5.7_mipsel-3.4.ipk`
-- `mipselsf-3.4` → `sadp-web_0.5.7_mipselsf-3.4.ipk`
+- `aarch64-3.10` → `sadp-web_0.5.8_aarch64-3.10.ipk`
+- `mipsel-3.4` → `sadp-web_0.5.8_mipsel-3.4.ipk`
+- `mipselsf-3.4` → `sadp-web_0.5.8_mipselsf-3.4.ipk`
 
 Проверить:
 
@@ -168,7 +168,7 @@ http://<LAN-IP-роутера>:8088/
 
 ```sh
 mkdir -p /tmp/sadp-web
-tar -xzf sadp-web-entware-0.5.7.tar.gz -C /tmp/sadp-web --strip-components=1
+tar -xzf sadp-web-entware-0.5.8.tar.gz -C /tmp/sadp-web --strip-components=1
 cd /tmp/sadp-web
 sh install.sh
 ```
@@ -325,11 +325,11 @@ make packages
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.7' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.8' \
   -o ../dist/sadp-web-linux-arm64 .
 
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.7' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.8' \
   -o ../dist/sadp-web-linux-mipsle .
 ```
 
