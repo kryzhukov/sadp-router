@@ -1,14 +1,10 @@
 // Package ndmauth validates Web UI credentials against the Keenetic NDM
 // authentication service that serves the router's own CLI/web accounts.
 //
-// NDM advertises the "x-ndw2-interactive" challenge on GET /auth.  The client
-// proves knowledge of the password without sending it in clear:
-//
-//	md5hex = MD5(login + ":" + realm + ":" + password)
-//	proof  = SHA-256(challenge + md5hex)
-//
-// This is the same scheme the router's Web Panel uses (NDW2 fallback).  The
-// password itself never leaves this process; only the proof is POSTed.
+// Current NDMS builds advertise NDW4 (x-ndw4-interactive) and ignore the
+// legacy NDW2 proof.  NDW4 performs an Argon2id password derivation followed
+// by an HMAC-SHA3-512 challenge exchange over /auth; the password itself never
+// leaves this process.  Older builds fall back to the NDW2 SHA-256 proof.
 package ndmauth
 
 import (
@@ -82,6 +78,19 @@ func (v *Validator) Check(login, password string, origin ...string) bool {
 }
 
 func (v *Validator) authenticate(login, password, origin string) bool {
+	originHost := ""
+	if origin != "" {
+		if u, err := url.Parse(origin); err == nil {
+			originHost = u.Host
+		}
+	}
+	if v.authenticateNDW4(login, password, origin, originHost) {
+		return true
+	}
+	return v.authenticateNDW2(login, password, origin, originHost)
+}
+
+func (v *Validator) authenticateNDW2(login, password, origin, originHost string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
@@ -91,10 +100,6 @@ func (v *Validator) authenticate(login, password, origin string) bool {
 		if u, err := url.Parse(v.endpoint); err == nil {
 			origin = u.Scheme + "://" + u.Host
 		}
-	}
-	originHost := ""
-	if u, err := url.Parse(origin); err == nil {
-		originHost = u.Host
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.endpoint, nil)
 	if err != nil {
