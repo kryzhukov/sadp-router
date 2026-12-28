@@ -354,6 +354,9 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
   статистика `tx=15, rx=9, parsed=9`, после дедупликации — 2 устройства.
 - Проверены HTTP API, форма входа (401/401/200), `409` при повторном скане,
   экспорт CSV.
+- На Giga `192.168.3.1` проверен реальный вход NDM по NDW2: `POST /api/login`
+  → `200`, `GET /api/devices` с сессионной cookie → `200`; на `GET /` нет
+  `WWW-Authenticate`. Titan SE `192.168.1.1` использует NDW4.
 - На реальном `DS-KH6320-WTE1` проверены `getsecurityquestion` (`Result=success`,
   список ID вопросов) и `update` с неверным паролем (`Result=PasswordError`):
   это подтверждает транспорт команд, XML и digest-схему без изменения настроек.
