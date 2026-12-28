@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -227,6 +228,18 @@ func (s *server) apiAuth(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]string{"mode": mode})
 }
 
+func requestOrigin(r *http.Request) string {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + host
+}
+
 func (s *server) apiLogin(w http.ResponseWriter, r *http.Request) {
 	if s.authMode == "" || s.authMode == "none" {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "login is disabled"})
@@ -252,7 +265,7 @@ func (s *server) apiLogin(w http.ResponseWriter, r *http.Request) {
 	ok := false
 	switch s.authMode {
 	case "router":
-		ok = s.auth != nil && s.auth.Check(req.Login, req.Password)
+		ok = s.auth != nil && s.auth.Check(req.Login, req.Password, requestOrigin(r))
 	case "static":
 		ok = subtle.ConstantTimeCompare([]byte(req.Login), []byte(s.staticUser)) == 1 &&
 			subtle.ConstantTimeCompare([]byte(req.Password), []byte(s.staticPass)) == 1

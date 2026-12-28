@@ -62,30 +62,49 @@ func New(endpoint string) *Validator {
 }
 
 // Check returns true when NDM accepts the credentials.
-func (v *Validator) Check(login, password string) bool {
+func (v *Validator) Check(login, password string, origin ...string) bool {
 	if login == "" {
 		return false
+	}
+	requestOrigin := ""
+	if len(origin) > 0 {
+		requestOrigin = origin[0]
 	}
 	key := credentialKey(login, password)
 	if v.cached(key) {
 		return true
 	}
-	if !v.authenticate(login, password) {
+	if !v.authenticate(login, password, requestOrigin) {
 		return false
 	}
 	v.store(key)
 	return true
 }
 
-func (v *Validator) authenticate(login, password string) bool {
+func (v *Validator) authenticate(login, password, origin string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Timeout: 5 * time.Second, Jar: jar}
+	if origin == "" {
+		if u, err := url.Parse(v.endpoint); err == nil {
+			origin = u.Scheme + "://" + u.Host
+		}
+	}
+	originHost := ""
+	if u, err := url.Parse(origin); err == nil {
+		originHost = u.Host
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.endpoint, nil)
 	if err != nil {
 		return false
+	}
+	// NDM's public /auth is behind SCGI_CHECK_ORIGIN=1.  The router's Web
+	// Panel sends Host/Origin of the LAN address, not 127.0.0.1; repeating
+	// those headers is required for the same origin check to pass.
+	if originHost != "" {
+		req.Host = originHost
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -105,11 +124,6 @@ func (v *Validator) authenticate(login, password string) bool {
 		log.Printf("auth: NDM did not send X-NDM-Realm/X-NDM-Challenge")
 		return false
 	}
-	origin := ""
-	if u, err := url.Parse(v.endpoint); err == nil {
-		origin = u.Scheme + "://" + u.Host
-	}
-
 	proof := proof(login, realm, password, challenge)
 	body, err := json.Marshal(map[string]string{"login": login, "password": proof})
 	if err != nil {
@@ -118,6 +132,9 @@ func (v *Validator) authenticate(login, password string) bool {
 	req, err = http.NewRequestWithContext(ctx, http.MethodPost, v.endpoint, strings.NewReader(string(body)))
 	if err != nil {
 		return false
+	}
+	if originHost != "" {
+		req.Host = originHost
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
