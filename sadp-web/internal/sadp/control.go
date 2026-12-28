@@ -81,7 +81,10 @@ func (s *Scanner) Execute(ctx context.Context, dev Device, packet []byte, uuid s
 			continue
 		}
 		gotUUID := get(fields, "Uuid", "UUID")
-		if gotUUID != "" && !strings.EqualFold(gotUUID, uuid) {
+		gotMAC := get(fields, "MAC")
+		// Some DVR firmware answers with a fresh UUID rather than echoing the
+		// request. A matching device MAC is sufficient to attribute the reply.
+		if gotUUID != "" && !strings.EqualFold(gotUUID, uuid) && !(gotMAC != "" && strings.EqualFold(gotMAC, dev.MAC)) {
 			continue
 		}
 		return &CommandReply{
@@ -166,9 +169,13 @@ func buildActivate(uuid, mac, encryptedPassword string) []byte {
 		xmlEscape(uuid), xmlEscape(mac), xmlEscape(encryptedPassword)))
 }
 
-func buildResetByCode(uuid, mac, code string) []byte {
-	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><Probe><Uuid>%s</Uuid><MAC>%s</MAC><Types>reset</Types><Code>%s</Code></Probe>`,
-		xmlEscape(uuid), xmlEscape(mac), xmlEscape(code)))
+func buildResetByCode(uuid, mac, code, encryptedPassword string) []byte {
+	if encryptedPassword == "" {
+		return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><Probe><Uuid>%s</Uuid><MAC>%s</MAC><Types>reset</Types><Code>%s</Code></Probe>`,
+			xmlEscape(uuid), xmlEscape(mac), xmlEscape(code)))
+	}
+	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><Probe><Uuid>%s</Uuid><MAC>%s</MAC><Types>reset</Types><Code>%s</Code><Password>%s</Password></Probe>`,
+		xmlEscape(uuid), xmlEscape(mac), xmlEscape(code), xmlEscape(encryptedPassword)))
 }
 
 type UpdateRequest struct {
@@ -239,7 +246,7 @@ func (s *Scanner) UpdateNetwork(ctx context.Context, dev Device, password string
 	if err := r.validate(); err != nil {
 		return nil, err
 	}
-	uuid := NewUUID()
+	uuid := operationUUID(dev)
 	value, salted, err := devicePassword(dev, "admin", password, uuid)
 	if err != nil {
 		return nil, err
@@ -255,7 +262,7 @@ func (s *Scanner) Activate(ctx context.Context, dev Device, password string) (*C
 	if err != nil {
 		return nil, err
 	}
-	exUUID := NewUUID()
+	exUUID := operationUUID(dev)
 	ex, err := s.Execute(ctx, dev, buildExchangeCode(exUUID, dev.MAC, session.publicB64), exUUID, 8*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("exchangecode: %w", err)
@@ -271,16 +278,43 @@ func (s *Scanner) Activate(ctx context.Context, dev Device, password string) (*C
 	if err != nil {
 		return ex, err
 	}
-	uuid := NewUUID()
+	uuid := operationUUID(dev)
 	return s.Execute(ctx, dev, buildActivate(uuid, dev.MAC, enc), uuid, 8*time.Second)
 }
 
-func (s *Scanner) ResetByCode(ctx context.Context, dev Device, code string) (*CommandReply, error) {
+func (s *Scanner) ResetByCode(ctx context.Context, dev Device, code, newPassword string) (*CommandReply, error) {
 	if strings.TrimSpace(code) == "" {
 		return nil, errors.New("reset code is empty")
 	}
-	uuid := NewUUID()
-	return s.Execute(ctx, dev, buildResetByCode(uuid, dev.MAC, code), uuid, 8*time.Second)
+	encPassword := ""
+	if newPassword != "" {
+		session, err := newActivationSession()
+		if err != nil {
+			return nil, err
+		}
+		exUUID := operationUUID(dev)
+		ex, err := s.Execute(ctx, dev, buildExchangeCode(exUUID, dev.MAC, session.publicB64), exUUID, 8*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("exchangecode: %w", err)
+		}
+		if !ex.OK() {
+			return ex, fmt.Errorf("exchangecode rejected: %s", ex.Status)
+		}
+		resetCode := get(ex.Fields, "Code", "ExchangeCode")
+		if resetCode == "" {
+			return ex, errors.New("exchangecode reply has no Code")
+		}
+		random, err := session.random(resetCode)
+		if err != nil {
+			return ex, err
+		}
+		encPassword, err = encryptPasswordWithRandom(random, newPassword)
+		if err != nil {
+			return ex, err
+		}
+	}
+	uuid := operationUUID(dev)
+	return s.Execute(ctx, dev, buildResetByCode(uuid, dev.MAC, code, encPassword), uuid, 8*time.Second)
 }
 
 type QuestionAnswer struct {
@@ -313,7 +347,7 @@ func (s *Scanner) ResetByQuestions(ctx context.Context, dev Device, newPassword 
 	if err != nil {
 		return nil, err
 	}
-	exUUID := NewUUID()
+	exUUID := operationUUID(dev)
 	ex, err := s.Execute(ctx, dev, buildExchangeCode(exUUID, dev.MAC, session.publicB64), exUUID, 8*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("exchangecode: %w", err)
@@ -341,11 +375,36 @@ func (s *Scanner) ResetByQuestions(ctx context.Context, dev Device, newPassword 
 		}
 		answers = append(answers, QuestionAnswer{ID: q.ID, Answer: enc})
 	}
-	uuid := NewUUID()
+	uuid := operationUUID(dev)
 	return s.Execute(ctx, dev, buildAnswerReset(uuid, dev.MAC, answers, encPassword), uuid, 8*time.Second)
 }
+
+// operationUUID uses the device UUID advertised in its ProbeMatch. Original SADP
+// reuses that identity for commands; some older DVR firmware only answers then.
+func operationUUID(dev Device) string {
+	if strings.TrimSpace(dev.UUID) != "" {
+		return dev.UUID
+	}
+	return NewUUID()
+}
+
+func buildLamp(uuid, mac string, on bool) []byte {
+	action := "close"
+	if on {
+		action = "open"
+	}
+	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><Probe><Uuid>%s</Uuid><Types>lamp</Types><MAC>%s</MAC><Action>%s</Action></Probe>`,
+		xmlEscape(uuid), xmlEscape(mac), action))
+}
+
+// Lamp turns the device locate LED/beeper on or off. It needs no password and
+// is the "identify this box" action from the original SADP UI.
+func (s *Scanner) Lamp(ctx context.Context, dev Device, on bool) (*CommandReply, error) {
+	uuid := operationUUID(dev)
+	return s.Execute(ctx, dev, buildLamp(uuid, dev.MAC, on), uuid, 5*time.Second)
+}
 func (s *Scanner) SecurityQuestions(ctx context.Context, dev Device) (*CommandReply, error) {
-	uuid := NewUUID()
+	uuid := operationUUID(dev)
 	packet := []byte(fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><Probe><Uuid>%s</Uuid><MAC>%s</MAC><Types>getsecurityquestion</Types></Probe>`, xmlEscape(uuid), xmlEscape(dev.MAC)))
 	return s.Execute(ctx, dev, packet, uuid, 6*time.Second)
 }

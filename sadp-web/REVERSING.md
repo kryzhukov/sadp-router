@@ -169,7 +169,7 @@ supportModifyIPv6, WifiMAC, SupportEzvizUnbind, ...
 
 ## Операции записи
 
-В версии 0.4.0 добавлены команды, которые оригинальный SADP выполняет поверх
+В версии 0.5.0 добавлены команды, которые оригинальный SADP выполняет поверх
 того же UDP 37020. Все шаблоны и криптография сверены с `Sadp.dll`
 (`CIsDiscovery::SendUpdatePacket`, `EncryptPWByRandomStr`,
 `EncryptAnswerByRandomStr`, `SendSecQustionResetPWPacket`).
@@ -225,13 +225,53 @@ Base64. Это подтверждено декомпиляцией `SendUpdatePa
 Base64. Функции `EncryptAnswerByRandomStr` и `SendSecQustionResetPWPacket`
 показывают отдельные 16-байтные блоки и отсутствие CBC/IV.
 
+### `lamp` — подсветка/идентификация
+
+`SADP_SendLamp(mac, cmd)` принимает только `0`/`1`; `FUN_10036820` собирает:
+
+```xml
+<Probe><Uuid>…</Uuid><Types>lamp</Types><MAC>…</MAC>
+<Action>open</Action></Probe>
+```
+
+`cmd=1` → `open`, `cmd=0` → `close`. Пароль не нужен. На домофонах
+`DS-KV6113/DS-KH6320` ответа за 5 секунд не было; команда отправляется, но
+устройство молчит — вероятно, LED есть только у камер.
+
+### `reset` с новым паролем
+
+`CIsDiscovery::SendResetPWPacket` поддерживает два режима. Если новый пароль
+не задан, отправляется только `<Code>`. Если задан, клиент снова делает
+`exchangecode`, расшифровывает 64 случайных байта и кладёт в
+`<Password>` значение `EncryptPWByRandomStr(newPassword)`; `<Code>` остаётся
+кодом сброса. Это реализовано как `reset` + `new_password` в Web UI и CLI.
+
+### Обновление прошивки
+
+`Sadp.dll` не содержит загрузчика прошивки: `SADPTool.exe` использует
+`Upgrade.dll` (облачный `Upgrade.xml`). Для локального `digicap.dav` выбран
+штатный Hikvision ISAPI:
+
+```
+GET  /ISAPI/System/updateFirmware   → 401 Digest challenge
+PUT  /ISAPI/System/updateFirmware   → тело digicap.dav
+Authorization: Digest username=…, realm=…, nonce=…, uri=…, response=…
+```
+
+Реализован RFC 2617 `qop=auth` (MD5), потоковая отправка файла и разбор
+`<statusCode>`. На реальном `DS-N308/2P` проверено, что endpoint отвечает
+`401` и принимает Digest-заголовок; полная загрузка не выполнялась без
+пароля устройства.
+
 ### Что осталось неподтверждённым
 
 - `SetMailBox`, `SetHCPlatform`, `SetVerificationCode`, `EHomeEnable`,
-  `GUIDReset`, `MailReset`, `lamp`, `selfCheck`, `diskLocate`,
-  `ezvizUnbind`, `restoreInactive` и обновление прошивки не выведены в UI.
-  Для части из них в `Sadp.dll` есть шаблоны и тот же RSA/AES-обмен, но
-  end-to-end на живом устройстве они не проверялись.
+  `GUIDReset`, `MailReset`, `selfCheck`, `diskLocate`, `ezvizUnbind`,
+  `restoreInactive` не выведены в UI. Для части из них в `Sadp.dll` есть
+  шаблоны и тот же RSA/AES-обмен, но end-to-end на живом устройстве они не
+  проверялись.
+- Старый DVR `DS-N308/2P` не ответил на `update`/`questions`; его команды
+  могут использовать legacy-формат. Discovery при этом работает.
 - Legacy-бинарные SADP v1 multicast-уведомления (`CPacketAnalyzer::ParsePacket`,
   контрольная сумма `v1.0`) не поддерживаются; поиск идёт по XML
   inquiry/ProbeMatch.

@@ -39,3 +39,14 @@ func TestUpdateRequestValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBuildResetByCodeWithPassword(t *testing.T) {
+	plain := string(buildResetByCode("UUID-1", "AA:BB:CC:DD:EE:FF", "RESET-CODE", ""))
+	if !strings.Contains(plain, "<Types>reset</Types>") || !strings.Contains(plain, "<Code>RESET-CODE</Code>") || strings.Contains(plain, "<Password>") {
+		t.Fatalf("plain reset = %s", plain)
+	}
+	withPW := string(buildResetByCode("UUID-1", "AA:BB:CC:DD:EE:FF", "RESET-CODE", "cipher"))
+	if !strings.Contains(withPW, "<Code>RESET-CODE</Code>") || !strings.Contains(withPW, "<Password>cipher</Password>") {
+		t.Fatalf("reset with password = %s", withPW)
+	}
+}

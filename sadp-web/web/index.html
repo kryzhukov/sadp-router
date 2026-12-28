@@ -117,6 +117,7 @@
   footer{margin-top:34px;color:var(--muted);font-size:11px;line-height:1.7;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
 
   .row-actions{flex-wrap:wrap}
+  .pick{width:15px;height:15px;accent-color:var(--cyan);margin-right:7px;vertical-align:-2px}
   button.act{color:var(--cyan);border-color:rgba(69,214,208,.35)}
   button.danger{color:#ffc7c7;border-color:rgba(255,107,107,.35)}
   dialog{
@@ -194,7 +195,10 @@
 
   <div class="toolbar">
     <h2>Найденные устройства</h2>
-    <div id="foundLine" class="muted">Сканирование ещё не запускалось</div>
+    <div class="row" style="gap:10px">
+      <button id="batchBtn" class="ghost" disabled>Пакетно</button>
+      <div id="foundLine" class="muted">Сканирование ещё не запускалось</div>
+    </div>
   </div>
   <div id="errorBox"></div>
   <div id="results"></div>
@@ -207,6 +211,7 @@
         <button type="button" class="iconbtn" id="actionClose">закрыть</button>
       </div>
       <div class="dialog-body">
+        <div id="batchNote" class="muted hidden"></div>
         <label class="field">Действие
           <select id="actionType">
             <option value="update">Изменить сетевые параметры</option>
@@ -214,6 +219,8 @@
             <option value="reset">Сбросить пароль по коду</option>
             <option value="reset-questions">Сбросить по контрольным вопросам</option>
             <option value="questions">Прочитать контрольные вопросы</option>
+            <option value="lamp">Подсветить / найти устройство</option>
+            <option value="upgrade">Обновить прошивку (ISAPI)</option>
           </select>
         </label>
         <div id="passwordFields" class="form-grid">
@@ -236,9 +243,24 @@
           <label class="field">IPv6 mask length<input id="upMask6" inputmode="numeric" placeholder="0"></label>
         </div>
         <label class="check hidden" id="dhcpField"><input id="upDhcp" type="checkbox"> Получать IP по DHCP</label>
-        <label class="field hidden" id="resetField">Код сброса
-          <input id="actionCode" autocomplete="off" placeholder="код из письма / SADP">
-        </label>
+        <div id="resetField" class="hidden">
+          <label class="field">Код сброса
+            <input id="actionCode" autocomplete="off" placeholder="код из письма / SADP">
+          </label>
+          <label class="field" style="margin-top:10px">Новый пароль (необязательно)
+            <input id="resetNewPassword" type="password" maxlength="16" autocomplete="new-password" placeholder="8–16 символов">
+          </label>
+        </div>
+        <div id="upgradeFields" class="hidden">
+          <label class="field">Файл прошивки (digicap.dav)
+            <input id="fwFile" type="file" accept=".dav,.bin,application/octet-stream">
+          </label>
+          <label class="field" style="margin-top:10px">Логин устройства
+            <input id="fwUser" value="admin" autocomplete="username">
+          </label>
+          <div class="muted" style="margin-top:8px">Пароль берётся из поля «Пароль устройства». Устройство перезапишет прошивку и уйдёт в перезагрузку; не отключайте питание.</div>
+        </div>
+        <label class="check hidden" id="lampField"><input id="lampOn" type="checkbox" checked> Включить подсветку/пищалку на 5 секунд</label>
         <div id="questionsResetFields" class="hidden">
           <div class="muted">Сначала выберите «Прочитать контрольные вопросы», затем введите три ID и ответа. Новый пароль — 8–16 символов.</div>
           <div class="form-grid">
@@ -261,7 +283,7 @@
     </form>
   </dialog>
   <footer>
-    <div>Поиск и настройка Hikvision / HiLook: сеть, активация, перезагрузка, сброс.<br>
+    <div>Поиск и настройка Hikvision / HiLook: сеть, активация, сброс пароля, подсветка, прошивка.<br>
     Работает локально на Keenetic / Entware. Порт Web UI: 8088. Изменения применяются только после подтверждения.</div>
     <div id="version" class="mono"></div>
   </footer>
@@ -275,6 +297,8 @@ let lastScanStarted = 0;
 let expanded = new Set();
 let devicesByMac = new Map();
 let activeDevice = null;
+let activeMacs = [];
+let selected = new Set();
 
 function esc(v){
   return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
@@ -336,14 +360,14 @@ function render(data){
     const key = (d.mac || d.serial || d.ip) + idx;
     const open = expanded.has(key);
     const main = `<tr class="main" data-key="${esc(key)}">
-      <td><span class="ip">${esc(d.ip)}</span>${d.ipv6 ? `<div class="mono">${esc(d.ipv6)}</div>` : ""}</td>
+      <td><input type="checkbox" class="pick" data-select="${esc(d.mac)}" ${selected.has(String(d.mac).toUpperCase())?"checked":""} ${d.mac?"":"disabled"}><span class="ip">${esc(d.ip)}</span>${d.ipv6 ? `<div class="mono">${esc(d.ipv6)}</div>` : ""}</td>
       <td><div class="mono">${esc(d.mac || "—")}</div></td>
       <td><div class="model">${esc(d.model || "Hikvision device")}</div><div class="serial">${esc(d.serial || "")}</div></td>
       <td>${classify(d)==="видеорегистратор"||classify(d)==="NVR" ? `<span class="pill dvr">${esc(classify(d))}</span>` : `<span class="pill">${esc(classify(d))}</span>`}<div class="muted" style="margin-top:5px">${esc(channels(d))}</div></td>
       <td>${esc(d.firmware || "—")}<div class="muted">${esc(d.dsp_version || "")}</div></td>
       <td><span class="pill ${/true|1/.test(d.activated||"") ? "ok" : "warn"}">${esc(boolRu(d.activated))}</span><div class="muted" style="margin-top:5px">DHCP: ${esc(d.dhcp || "—")}</div></td>
       <td><div class="mono">HTTP ${esc(d.http_port || "80")} · SDK ${esc(d.command_port || "—")}</div><div class="muted">${esc(d.ipv4_gateway || "")}</div></td>
-      <td><div class="row-actions"><a class="iconbtn" href="${esc(httpLink(d))}" target="_blank" rel="noreferrer">открыть</a><button class="iconbtn act" data-action="configure" data-mac="${esc(d.mac)}" ${d.mac?"":"disabled"}>настроить</button><button class="iconbtn" data-toggle="${esc(key)}">${open?"свернуть":"детали"}</button></div></td>
+      <td><div class="row-actions"><a class="iconbtn" href="${esc(httpLink(d))}" target="_blank" rel="noreferrer">открыть</a><button class="iconbtn" data-action="lamp" data-mac="${esc(d.mac)}" ${d.mac?"":"disabled"}>лампа</button><button class="iconbtn act" data-action="configure" data-mac="${esc(d.mac)}" ${d.mac?"":"disabled"}>настроить</button><button class="iconbtn" data-toggle="${esc(key)}">${open?"свернуть":"детали"}</button></div></td>
     </tr>`;
     if (!open) return main;
     const fields = Object.entries(d.raw || {}).sort(([a],[b]) => a.localeCompare(b));
@@ -361,6 +385,7 @@ function render(data){
     expanded.has(k) ? expanded.delete(k) : expanded.add(k);
     refresh();
   }));
+  updateBatchButton();
 }
 
 
@@ -368,27 +393,35 @@ function syncActionFields(){
   const a = $("actionType").value;
   $("updateFields").classList.toggle("hidden", a !== "update");
   $("dhcpField").classList.toggle("hidden", a !== "update");
-  $("passwordFields").classList.toggle("hidden", a === "reset" || a === "reset-questions" || a === "questions");
   $("confirmPasswordField").classList.toggle("hidden", a !== "activate");
   $("resetField").classList.toggle("hidden", a !== "reset");
   $("questionsResetFields").classList.toggle("hidden", a !== "reset-questions");
-  $("confirmField").classList.toggle("hidden", a === "questions");
+  $("lampField").classList.toggle("hidden", a !== "lamp");
+  $("upgradeFields").classList.toggle("hidden", a !== "upgrade");
+  $("passwordFields").classList.toggle("hidden", a === "lamp" || a === "reset" || a === "reset-questions" || a === "questions");
+  $("confirmField").classList.toggle("hidden", a === "questions" || a === "lamp");
   $("actionSubmit").textContent = a === "questions" ? "Прочитать" : "Выполнить";
 }
-function openAction(mac){
+function openAction(mac, forcedAction, macs){
   const d = devicesByMac.get(String(mac || "").toUpperCase());
   if (!d) return;
   activeDevice = d;
+  activeMacs = macs && macs.length ? macs : [d.mac];
   $("actionResult").classList.add("hidden");
   $("actionResult").textContent = "";
-  $("actionTitle").textContent = "Настройка устройства";
+  $("actionTitle").textContent = activeMacs.length > 1 ? `Пакетная операция (${activeMacs.length})` : "Настройка устройства";
+  $("batchNote").classList.toggle("hidden", activeMacs.length < 2);
+  $("batchNote").textContent = activeMacs.length > 1 ? "Одна команда будет отправлена каждому выбранному устройству. Для update не задавайте одинаковый IP разным устройствам." : "";
   $("actionDevice").textContent = `${d.ip || "—"} · ${d.mac || "—"} · ${d.model || "Hikvision"}`;
-  $("actionType").value = String(d.activated).toLowerCase() === "false" ? "activate" : "update";
+  $("actionType").value = forcedAction || (String(d.activated).toLowerCase() === "false" ? "activate" : "update");
   $("actionPassword").value = "";
   $("actionPassword2").value = "";
   $("actionCode").value = "";
+  $("resetNewPassword").value = "";
   ["q1id","q1ans","q2id","q2ans","q3id","q3ans","newPassword"].forEach(id => { $(id).value = ""; });
   $("actionConfirm").checked = false;
+  $("lampOn").checked = true;
+  $("fwFile").value = "";
   $("upIp").value = d.ip || "";
   $("upMask").value = d.ipv4_mask || "255.255.255.0";
   $("upGateway").value = d.ipv4_gateway || "";
@@ -407,7 +440,7 @@ async function submitAction(ev){
   if (!activeDevice) return;
   const action = $("actionType").value;
   const password = $("actionPassword").value;
-  if (action !== "questions" && action !== "reset" && action !== "reset-questions"){
+  if (action !== "questions" && action !== "lamp" && action !== "reset" && action !== "reset-questions"){
     if (!password){ showActionResult(false, "Введите пароль устройства"); return; }
     if (password.length > 16){ showActionResult(false, "Пароль не длиннее 16 символов"); return; }
   }
@@ -415,11 +448,20 @@ async function submitAction(ev){
     if (password.length < 8){ showActionResult(false, "Пароль активации: 8–16 символов"); return; }
     if (password !== $("actionPassword2").value){ showActionResult(false, "Пароли не совпадают"); return; }
   }
-  if (action !== "questions" && !$("actionConfirm").checked){
+  if (action !== "questions" && action !== "lamp" && !$("actionConfirm").checked){
     showActionResult(false, "Поставьте подтверждение операции"); return;
   }
   if (action === "reset" && !$("actionCode").value.trim()){
     showActionResult(false, "Введите код сброса"); return;
+  }
+  if (action === "reset" && $("resetNewPassword").value && $("resetNewPassword").value.length < 8){
+    showActionResult(false, "Новый пароль: 8–16 символов"); return;
+  }
+  if (action === "upgrade" && activeMacs.length > 1){
+    showActionResult(false, "Прошивка обновляется только на одном устройстве"); return;
+  }
+  if (action === "upgrade" && !$("fwFile").files.length){
+    showActionResult(false, "Выберите файл прошивки"); return;
   }
   if (action === "reset-questions"){
     const qs = [
@@ -433,10 +475,12 @@ async function submitAction(ev){
   const payload = {
     action,
     mac: activeDevice.mac,
+    macs: activeMacs,
     confirm: $("actionConfirm").checked ? "CONFIRM" : "",
     password
   };
-  if (action === "reset") payload.code = $("actionCode").value.trim();
+  if (action === "reset"){ payload.code = $("actionCode").value.trim(); payload.new_password = $("resetNewPassword").value; }
+  if (action === "lamp") payload.lamp_on = $("lampOn").checked;
   if (action === "reset-questions"){
     payload.new_password = $("newPassword").value;
     payload.questions = [
@@ -462,6 +506,21 @@ async function submitAction(ev){
   $("actionSubmit").disabled = true;
   $("actionSubmit").textContent = "Выполняется…";
   try{
+    if (action === "upgrade"){
+      const fd = new FormData();
+      fd.set("mac", activeDevice.mac);
+      fd.set("password", password);
+      fd.set("username", $("fwUser").value.trim() || "admin");
+      fd.set("confirm", $("actionConfirm").checked ? "CONFIRM" : "");
+      fd.set("firmware", $("fwFile").files[0]);
+      const r = await fetch("/api/device/upgrade", {method:"POST", body:fd});
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+      if (!data.ok) throw new Error(data.error || "устройство отклонило прошивку");
+      showActionResult(true, "Прошивка передана. Устройство перезагружается; проверьте его через 3–5 минут.");
+      setTimeout(refresh, 3000);
+      return;
+    }
     const r = await fetch("/api/device/action", {
       method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)
     });
@@ -492,9 +551,28 @@ $("actionType").addEventListener("change", syncActionFields);
 $("actionClose").addEventListener("click", () => $("actionDialog").close());
 $("actionCancel").addEventListener("click", () => $("actionDialog").close());
 $("actionForm").addEventListener("submit", submitAction);
+function updateBatchButton(){
+  const b = $("batchBtn");
+  b.textContent = `Пакетно (${selected.size})`;
+  b.disabled = selected.size === 0;
+}
+$("batchBtn").addEventListener("click", () => {
+  const macs = [...selected];
+  if (!macs.length) return;
+  openAction(macs[0], "update", macs);
+});
+$("results").addEventListener("change", (ev) => {
+  const c = ev.target.closest("[data-select]");
+  if (!c) return;
+  const mac = String(c.getAttribute("data-select") || "").toUpperCase();
+  c.checked ? selected.add(mac) : selected.delete(mac);
+  updateBatchButton();
+});
 $("results").addEventListener("click", (ev) => {
-  const b = ev.target.closest("[data-action='configure']");
-  if (b) openAction(b.getAttribute("data-mac"));
+  const cfg = ev.target.closest("[data-action='configure']");
+  if (cfg) openAction(cfg.getAttribute("data-mac"));
+  const lamp = ev.target.closest("[data-action='lamp']");
+  if (lamp) openAction(lamp.getAttribute("data-mac"), "lamp");
 });
 
 async function refresh(){

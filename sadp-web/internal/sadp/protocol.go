@@ -41,6 +41,7 @@ func InquiryPacket(uuid string) []byte {
 // element observed, so firmware-specific fields remain available to the UI.
 type Device struct {
 	MAC             string            `json:"mac"`
+	UUID            string            `json:"uuid,omitempty"`
 	IP              string            `json:"ip"`
 	IPv6            string            `json:"ipv6,omitempty"`
 	Serial          string            `json:"serial,omitempty"`
@@ -153,6 +154,7 @@ func ParseResponse(payload []byte, src net.IP) (*Device, bool) {
 	}
 	d := &Device{
 		MAC:             mac,
+		UUID:            get(fields, "Uuid", "UUID"),
 		IP:              ip,
 		IPv6:            get(fields, "IPv6Address"),
 		Serial:          get(fields, "SerialNO", "DeviceSN", "SerialNumber"),

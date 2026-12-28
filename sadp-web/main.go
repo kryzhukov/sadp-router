@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"sadp-web/internal/hik"
 	"sadp-web/internal/ndmauth"
 	"sadp-web/internal/sadp"
 )
@@ -26,7 +27,7 @@ import (
 //go:embed web/index.html
 var webAssets embed.FS
 
-var version = "0.4.0"
+var version = "0.5.0"
 
 type server struct {
 	scanner *sadp.Scanner
@@ -46,6 +47,7 @@ func main() {
 		auth        = flag.String("auth", "", `HTTP Basic auth: "user:password" or "router" (Keenetic CLI users)`)
 		authURL     = flag.String("auth-url", "http://127.0.0.1/auth", "Keenetic NDM /auth endpoint for -auth router")
 		showVersion = flag.Bool("version", false, "print version and exit")
+		cli         = flag.String("cli", "", "run one JSON command and exit (discover or device action)")
 	)
 	flag.Parse()
 	if *showVersion {
@@ -65,6 +67,12 @@ func main() {
 		Targets:     splitTargets(*target),
 	})
 	srv := &server{scanner: sc, started: time.Now()}
+	if strings.TrimSpace(*cli) != "" {
+		if err := srv.runCLI(*cli); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +83,7 @@ func main() {
 	mux.HandleFunc("GET /api/devices", srv.apiDevices)
 	mux.HandleFunc("POST /api/scan", srv.apiScan)
 	mux.HandleFunc("POST /api/device/action", srv.apiDeviceAction)
+	mux.HandleFunc("POST /api/device/upgrade", srv.apiUpgrade)
 	mux.HandleFunc("GET /api/export.json", srv.apiExportJSON)
 	mux.HandleFunc("GET /api/export.csv", srv.apiExportCSV)
 	mux.HandleFunc("GET /", srv.index)
@@ -292,6 +301,10 @@ type deviceActionRequest struct {
 	NewPassword string                `json:"new_password"`
 	Code        string                `json:"code"`
 	Questions   []sadp.QuestionAnswer `json:"questions"`
+	LampOn      bool                  `json:"lamp_on"`
+	ScanSeconds int                   `json:"seconds"`
+	FilePath    string                `json:"file"`
+	Username    string                `json:"username"`
 	Confirm     string                `json:"confirm"`
 	Update      *sadp.UpdateRequest   `json:"update"`
 }
@@ -304,6 +317,246 @@ type deviceActionResult struct {
 	Raw    string `json:"raw,omitempty"`
 }
 
+func (s *server) waitScan() {
+	for {
+		if !s.scanner.Snapshot().Scanning {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// runCLI executes one JSON command from -cli. It is the non-HTTP front end for
+// scripts and for checking a router without opening the Web UI.
+func (s *server) runCLI(spec string) error {
+	var req deviceActionRequest
+	if err := json.Unmarshal([]byte(spec), &req); err != nil {
+		return fmt.Errorf("invalid JSON command: %w", err)
+	}
+	if req.ScanSeconds != 0 && (req.ScanSeconds < 1 || req.ScanSeconds > 30) {
+		return errors.New("seconds must be 1..30")
+	}
+	var err error
+	if req.ScanSeconds > 0 {
+		err = s.scanner.StartWithDuration(time.Duration(req.ScanSeconds) * time.Second)
+	} else {
+		err = s.scanner.Start()
+	}
+	if err != nil {
+		return err
+	}
+	s.waitScan()
+
+	if req.Action == "discover" || req.Action == "" {
+		return json.NewEncoder(os.Stdout).Encode(s.snapshot())
+	}
+	req.Action = strings.ToLower(strings.TrimSpace(req.Action))
+	readOnly := req.Action == "questions" || req.Action == "lamp"
+	if !readOnly && req.Confirm != "CONFIRM" {
+		return errors.New(`write commands require "confirm":"CONFIRM"`)
+	}
+	targets := req.MACs
+	if len(targets) == 0 {
+		targets = []string{req.MAC}
+	}
+	seen := map[string]bool{}
+	var macs []string
+	for _, m := range targets {
+		m = strings.ToUpper(strings.TrimSpace(m))
+		if m != "" && !seen[m] {
+			seen[m] = true
+			macs = append(macs, m)
+		}
+	}
+	if len(macs) == 0 {
+		return errors.New("mac or macs is required")
+	}
+	if req.Action == "upgrade" && len(macs) != 1 {
+		return errors.New("upgrade accepts exactly one device")
+	}
+	if req.Action == "upgrade" && req.FilePath == "" {
+		return errors.New(`upgrade requires "file": an absolute path to digicap.dav`)
+	}
+	snap := s.scanner.Snapshot()
+	results := make([]deviceActionResult, 0, len(macs))
+	allOK := true
+	for _, mac := range macs {
+		var dev *sadp.Device
+		for _, d := range snap.Devices {
+			if strings.EqualFold(d.MAC, mac) {
+				dev = &d
+				break
+			}
+		}
+		if dev == nil {
+			results = append(results, deviceActionResult{MAC: mac, Error: "device not found; scan again"})
+			allOK = false
+			continue
+		}
+		if req.Action == "upgrade" {
+			user := req.Username
+			if user == "" {
+				user = "admin"
+			}
+			upCtx, upCancel := context.WithTimeout(context.Background(), 30*time.Minute)
+			res, err := hik.UpdateFirmware(upCtx, dev.IP, dev.HTTPPort, user, req.Password, req.FilePath)
+			upCancel()
+			row := deviceActionResult{MAC: dev.MAC, OK: err == nil}
+			if res != nil {
+				row.Status = res.Status
+				if res.StatusCode != 0 {
+					row.Status = fmt.Sprintf("%d %s", res.StatusCode, res.Status)
+				}
+			}
+			if err != nil {
+				row.Error = err.Error()
+			}
+			results = append(results, row)
+			allOK = allOK && row.OK
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		reply, err := s.executeAction(ctx, req, *dev)
+		cancel()
+		row := deviceActionResult{MAC: dev.MAC}
+		if reply != nil {
+			row.OK = err == nil && reply.OK()
+			row.Status = reply.Status
+			row.Raw = reply.Raw
+		}
+		if err != nil {
+			row.Error = err.Error()
+		} else if reply != nil && !reply.OK() {
+			row.Error = "device rejected the command: " + reply.Status
+		}
+		results = append(results, row)
+		allOK = allOK && row.OK
+	}
+	if len(results) == 1 {
+		return json.NewEncoder(os.Stdout).Encode(results[0])
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": allOK, "results": results})
+}
+
+const maxFirmwareBytes = 512 << 20
+
+func (s *server) apiUpgrade(w http.ResponseWriter, r *http.Request) {
+	mr, err := r.MultipartReader()
+	if err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "multipart form required"})
+		return
+	}
+	var mac, password, username, confirm string
+	var firmwarePath string
+	defer func() {
+		if firmwarePath != "" {
+			_ = os.Remove(firmwarePath)
+		}
+	}()
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid multipart body"})
+			return
+		}
+		switch part.FormName() {
+		case "mac":
+			mac = strings.ToUpper(strings.TrimSpace(readPartString(part)))
+		case "password":
+			password = readPartString(part)
+		case "username":
+			username = strings.TrimSpace(readPartString(part))
+		case "confirm":
+			confirm = strings.TrimSpace(readPartString(part))
+		case "firmware":
+			f, err := os.CreateTemp("", "sadp-firmware-*")
+			if err != nil {
+				s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot store upload"})
+				return
+			}
+			firmwarePath = f.Name()
+			n, err := io.Copy(f, io.LimitReader(part, maxFirmwareBytes+1))
+			cerr := f.Close()
+			if err != nil || cerr != nil {
+				s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot store upload"})
+				return
+			}
+			if n == 0 || n > maxFirmwareBytes {
+				s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "firmware file is empty or larger than 512 MiB"})
+				return
+			}
+		}
+	}
+	if confirm != "CONFIRM" {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": `confirmation "CONFIRM" is required`})
+		return
+	}
+	if mac == "" || password == "" || firmwarePath == "" {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mac, password and firmware file are required"})
+		return
+	}
+	var dev *sadp.Device
+	for _, d := range s.scanner.Snapshot().Devices {
+		if strings.EqualFold(d.MAC, mac) {
+			dev = &d
+			break
+		}
+	}
+	if dev == nil {
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "device not found; scan again"})
+		return
+	}
+	if username == "" {
+		username = "admin"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+	defer cancel()
+	res, err := hik.UpdateFirmware(ctx, dev.IP, dev.HTTPPort, username, password, firmwarePath)
+	out := map[string]any{"ok": err == nil, "mac": dev.MAC}
+	if res != nil {
+		out["status_code"] = res.StatusCode
+		out["status"] = res.Status
+	}
+	if err != nil {
+		out["error"] = err.Error()
+		s.writeJSON(w, http.StatusOK, out)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, out)
+}
+
+func readPartString(part io.Reader) string {
+	b, _ := io.ReadAll(io.LimitReader(part, 4096))
+	return strings.TrimSpace(string(b))
+}
+
+func (s *server) executeAction(ctx context.Context, req deviceActionRequest, dev sadp.Device) (*sadp.CommandReply, error) {
+	switch req.Action {
+	case "update":
+		if req.Update == nil {
+			return nil, errors.New("update settings are required")
+		}
+		return s.scanner.UpdateNetwork(ctx, dev, req.Password, *req.Update)
+	case "activate":
+		if len(req.Password) < 8 || len(req.Password) > 16 {
+			return nil, errors.New("activation password must be 8..16 characters")
+		}
+		return s.scanner.Activate(ctx, dev, req.Password)
+	case "reset":
+		return s.scanner.ResetByCode(ctx, dev, req.Code, req.NewPassword)
+	case "reset-questions":
+		return s.scanner.ResetByQuestions(ctx, dev, req.NewPassword, req.Questions)
+	case "questions":
+		return s.scanner.SecurityQuestions(ctx, dev)
+	case "lamp":
+		return s.scanner.Lamp(ctx, dev, req.LampOn)
+	}
+	return nil, errors.New("unknown action")
+}
+
 func (s *server) apiDeviceAction(w http.ResponseWriter, r *http.Request) {
 	var req deviceActionRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
@@ -311,7 +564,7 @@ func (s *server) apiDeviceAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Action = strings.ToLower(strings.TrimSpace(req.Action))
-	readOnly := req.Action == "questions"
+	readOnly := req.Action == "questions" || req.Action == "lamp"
 	if !readOnly && req.Confirm != "CONFIRM" {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": `confirmation required: send "confirm":"CONFIRM"`})
 		return
@@ -344,6 +597,10 @@ func (s *server) apiDeviceAction(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "reset code is required"})
 		return
 	}
+	if req.Action == "reset" && req.NewPassword != "" && (len(req.NewPassword) < 8 || len(req.NewPassword) > 16) {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "new password must be 8..16 characters"})
+		return
+	}
 	if req.Action == "reset-questions" {
 		if len(req.Questions) != 3 {
 			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "exactly three security questions are required"})
@@ -367,24 +624,7 @@ func (s *server) apiDeviceAction(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-		var reply *sadp.CommandReply
-		var err error
-		switch req.Action {
-		case "update":
-			reply, err = s.scanner.UpdateNetwork(ctx, dev, req.Password, *req.Update)
-		case "activate":
-			reply, err = s.scanner.Activate(ctx, dev, req.Password)
-		case "reset":
-			reply, err = s.scanner.ResetByCode(ctx, dev, req.Code)
-		case "reset-questions":
-			reply, err = s.scanner.ResetByQuestions(ctx, dev, req.NewPassword, req.Questions)
-		case "questions":
-			reply, err = s.scanner.SecurityQuestions(ctx, dev)
-		default:
-			cancel()
-			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown action"})
-			return
-		}
+		reply, err := s.executeAction(ctx, req, dev)
 		cancel()
 		res := deviceActionResult{MAC: dev.MAC}
 		if reply != nil {
