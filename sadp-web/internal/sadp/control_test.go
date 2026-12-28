@@ -50,3 +50,24 @@ func TestBuildResetByCodeWithPassword(t *testing.T) {
 		t.Fatalf("reset with password = %s", withPW)
 	}
 }
+
+func TestNormalizeUpdatePreservesCurrentDevice(t *testing.T) {
+	dev := Device{
+		CommandPort: "8000", HTTPPort: "80", SDKOverTLSPort: "8443",
+		IPv4Mask: "255.255.255.0", IPv4Gateway: "192.168.3.1",
+		IPv6: "fe80::1", IPv6Gateway: "::", Raw: map[string]string{"IPv6MaskLen": "64"},
+	}
+	got := normalizeUpdate(dev, UpdateRequest{IP: "192.168.3.75", Mask: "255.255.255.0"})
+	if got.Gateway != dev.IPv4Gateway || got.CommandPort != 8000 || got.HTTPPort != 80 || got.SDKOverTLSPort != 8443 {
+		t.Fatalf("normalized = %+v", got)
+	}
+	if got.IPv6 != dev.IPv6 || got.IPv6Gateway != dev.IPv6Gateway || got.IPv6MaskLen != 64 {
+		t.Fatalf("ipv6 = %q %q %d", got.IPv6, got.IPv6Gateway, got.IPv6MaskLen)
+	}
+	packet := string(buildUpdate("U", "AA:BB:CC:DD:EE:FF", "pw", false, got))
+	for _, want := range []string{"<IPv6Address>fe80::1</IPv6Address>", "<CommandPort>8000</CommandPort>", "<HttpPort>80</HttpPort>", "<SDKOverTLSPort>8443</SDKOverTLSPort>"} {
+		if !strings.Contains(packet, want) {
+			t.Fatalf("missing %q in %s", want, packet)
+		}
+	}
+}

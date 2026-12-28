@@ -62,17 +62,17 @@
 
 ## Готовые файлы
 
-Все файлы лежат в [`dist`](dist) (сборка версии `0.5.3`):
+Все файлы лежат в [`dist`](dist) (сборка версии `0.5.4`):
 
 | Файл | Что это |
 |---|---|
 | `sadp-web-linux-arm64` | статический ELF для `aarch64`, ~6.1 МБ |
 | `sadp-web-linux-mipsle` | статический ELF MIPS32 little-endian (softfloat), ~6.9 МБ |
-| `sadp-web_0.5.3_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
-| `sadp-web_0.5.3_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
-| `sadp-web_0.5.3_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
-| `sadp-web-entware-0.5.3.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
-| `sadp-web-0.5.3-src.tar.gz` | исходники и документация |
+| `sadp-web_0.5.4_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
+| `sadp-web_0.5.4_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
+| `sadp-web_0.5.4_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
+| `sadp-web-entware-0.5.4.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
+| `sadp-web-0.5.4-src.tar.gz` | исходники и документация |
 | `SHA256SUMS` | контрольные суммы |
 
 Почему два mipsel-пакета: один и тот же softfloat-бинарник подходит и для
@@ -90,7 +90,7 @@ uname -m
 opkg print-architecture | grep -E 'aarch64|mipsel'
 ```
 
-- `aarch64` → `sadp-web_0.5.3_aarch64-3.10.ipk`
+- `aarch64` → `sadp-web_0.5.4_aarch64-3.10.ipk`
 - `mipsel` → `mipsel-3.4` или `mipselsf-3.4` (смотрите вывод `opkg`)
 
 ### 2. Установить через opkg
@@ -98,7 +98,7 @@ opkg print-architecture | grep -E 'aarch64|mipsel'
 Скопируйте нужный `.ipk` на роутер, например в `/tmp`:
 
 ```sh
-opkg install /tmp/sadp-web_0.5.3_aarch64-3.10.ipk
+opkg install /tmp/sadp-web_0.5.4_aarch64-3.10.ipk
 /opt/etc/init.d/S99sadp-web start
 ```
 
@@ -125,7 +125,7 @@ http://<LAN-IP-роутера>:8088/
 
 ```sh
 mkdir -p /tmp/sadp-web
-tar -xzf sadp-web-entware-0.5.3.tar.gz -C /tmp/sadp-web --strip-components=1
+tar -xzf sadp-web-entware-0.5.4.tar.gz -C /tmp/sadp-web --strip-components=1
 cd /tmp/sadp-web
 sh install.sh
 ```
@@ -282,11 +282,11 @@ make packages
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.3' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.4' \
   -o dist/sadp-web-linux-arm64 .
 
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.3' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.4' \
   -o dist/sadp-web-linux-mipsle .
 ```
 
@@ -325,7 +325,9 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
 
 ## Ограничения
 
-- Только IPv4. IPv6-поля из ответа показываются, но IPv6-скан не выполняется.
+- Сканирование только IPv4. IPv6-поля из ответа показываются, а при обновлении
+  сети текущие IPv6-адрес/шлюз/длина маски сохраняются, но IPv6-скан не
+  выполняется.
 - SADP — это L2/multicast-обнаружение, а не сканирование всего интернета.
   Сканируются все IPv4-адреса и broadcast-домены интерфейсов роутера; адреса
   за пределами подключённых сегментов требуют маршрута/alias. `4 294 967 296`
@@ -353,6 +355,12 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
   команды.
 - Смена пароля через ISAPI проверена на реальном DVR до HTTP 401 с неверным
   старым паролем; успешная смена не выполнялась без пароля DVR.
+- На реальном DVR `DS-N308/2P` успешно выполнен `update` с текущими
+  параметрами (`192.168.3.75/24`, шлюз `192.168.3.1`, DHCP, порты 8000/80):
+  устройство ответило `<Result>success</Result>`, осталось доступным по SADP и
+  ISAPI. Это подтверждает полный путь записи, а не только разбор ошибки.
+- При обновлении сети опущенные поля (IPv6, шлюз, порты) теперь берутся из
+  текущего ответа устройства, а не затираются пустыми значениями.
 - Обновление прошивки проверено до HTTP 401 на реальном DVR: Digest-заголовок
   и endpoint корректны, но полная загрузка требует пароля устройства и не
   выполнялась, чтобы не рисковать регистратором. Используйте только

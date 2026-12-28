@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -296,10 +297,52 @@ func devicePassword(dev Device, username, password, uuid string) (string, bool, 
 	return updatePassword(username, password, dev.Salt, dev.Salt2, uuid)
 }
 
+// normalizeUpdate fills omitted fields from the current device state.  A
+// network update is a full replacement on Hikvision firmware: sending empty
+// IPv6 values or zero ports can silently clear them even when the operator only
+// wanted to change the IPv4 address.  UI and CLI callers may omit these fields,
+// so preserve what the device reported.
+func normalizeUpdate(dev Device, r UpdateRequest) UpdateRequest {
+	if r.Gateway == "" {
+		r.Gateway = dev.IPv4Gateway
+	}
+	if r.CommandPort == 0 {
+		r.CommandPort = currentPort(dev.CommandPort, 8000)
+	}
+	if r.HTTPPort == 0 {
+		r.HTTPPort = currentPort(dev.HTTPPort, 80)
+	}
+	if r.SDKOverTLSPort == 0 {
+		r.SDKOverTLSPort = currentPort(dev.SDKOverTLSPort, 0)
+	}
+	if r.IPv6 == "" {
+		r.IPv6 = dev.IPv6
+	}
+	if r.IPv6Gateway == "" {
+		r.IPv6Gateway = dev.IPv6Gateway
+	}
+	if r.IPv6MaskLen == 0 && r.IPv6 != "" {
+		r.IPv6MaskLen = currentPort(dev.Raw["IPv6MaskLen"], 64)
+		if r.IPv6MaskLen > 128 {
+			r.IPv6MaskLen = 64
+		}
+	}
+	return r
+}
+
+func currentPort(value string, fallback int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < 1 || n > 65535 {
+		return fallback
+	}
+	return n
+}
+
 func (s *Scanner) UpdateNetwork(ctx context.Context, dev Device, password string, r UpdateRequest) (*CommandReply, error) {
 	if err := r.validate(); err != nil {
 		return nil, err
 	}
+	r = normalizeUpdate(dev, r)
 	uuid := operationUUID(dev)
 	value, salted, err := devicePassword(dev, "admin", password, uuid)
 	if err != nil {
