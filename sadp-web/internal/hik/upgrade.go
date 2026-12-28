@@ -204,3 +204,66 @@ func EndpointURL(host, port string) string {
 	u := &url.URL{Scheme: "http", Host: net.JoinHostPort(host, port), Path: "/ISAPI/System/updateFirmware"}
 	return u.String()
 }
+
+// ChangePassword updates one ISAPI user through /ISAPI/Security/users/1.
+// The old password is used for the HTTP Digest handshake; the new one is sent
+// in the XML body and is never placed in a URL.
+func ChangePassword(ctx context.Context, host, httpPort, username, oldPassword, newPassword string) (*Result, error) {
+	if host == "" {
+		return nil, errors.New("device address is empty")
+	}
+	if username == "" {
+		username = "admin"
+	}
+	if oldPassword == "" || newPassword == "" {
+		return nil, errors.New("old and new passwords are required")
+	}
+	if len(newPassword) < 8 || len(newPassword) > 16 {
+		return nil, errors.New("new password must be 8..16 characters")
+	}
+	if httpPort == "" {
+		httpPort = "80"
+	}
+	uri := "/ISAPI/Security/users/1"
+	target := "http://" + net.JoinHostPort(host, httpPort) + uri
+	body := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><User version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema"><id>1</id><userName>%s</userName><password>%s</password></User>`,
+		xmlEscape(username), xmlEscape(newPassword))
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	challenge, err := digestChallenge(ctx, client, target)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/xml")
+	req.Header.Set("Authorization", digestAuthorization(challenge, username, oldPassword, http.MethodPut, uri))
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	reply, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, errors.New("device rejected the login or old password (HTTP 401)")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("password change failed: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(reply)))
+	}
+	res := &Result{Raw: string(reply)}
+	res.StatusCode, res.Status = parseStatus(reply)
+	if res.StatusCode != 0 && res.StatusCode != 1 {
+		return res, fmt.Errorf("device status %d: %s", res.StatusCode, res.Status)
+	}
+	return res, nil
+}
+
+func xmlEscape(s string) string {
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;")
+	return r.Replace(s)
+}

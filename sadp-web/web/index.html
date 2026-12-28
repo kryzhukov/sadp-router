@@ -238,16 +238,17 @@
             <option value="activate">Активировать устройство</option>
             <option value="reset">Сбросить пароль по коду</option>
             <option value="reset-questions">Сбросить по контрольным вопросам</option>
+            <option value="password">Сменить пароль (ISAPI)</option>
             <option value="questions">Прочитать контрольные вопросы</option>
             <option value="lamp">Подсветить / найти устройство</option>
             <option value="upgrade">Обновить прошивку (ISAPI)</option>
           </select>
         </label>
         <div id="passwordFields" class="form-grid">
-          <label class="field">Пароль устройства
+          <label class="field"><span id="passwordLabel">Пароль устройства</span>
             <input id="actionPassword" type="password" maxlength="16" autocomplete="current-password" placeholder="admin">
           </label>
-          <label class="field hidden" id="confirmPasswordField">Повтор пароля
+          <label class="field hidden" id="confirmPasswordField"><span id="confirmPasswordLabel">Повтор пароля</span>
             <input id="actionPassword2" type="password" maxlength="16" autocomplete="new-password">
           </label>
         </div>
@@ -303,7 +304,7 @@
     </form>
   </dialog>
   <footer>
-    <div>Поиск и настройка Hikvision / HiLook: сеть, активация, сброс пароля, подсветка, прошивка.<br>
+    <div>Поиск и настройка Hikvision / HiLook: сеть, активация, смена и сброс пароля, подсветка, прошивка.<br>
     Работает локально на Keenetic / Entware. Порт Web UI: 8088. Изменения применяются только после подтверждения.</div>
     <div id="version" class="mono"></div>
   </footer>
@@ -465,12 +466,14 @@ function syncActionFields(){
   const a = $("actionType").value;
   $("updateFields").classList.toggle("hidden", a !== "update");
   $("dhcpField").classList.toggle("hidden", a !== "update");
-  $("confirmPasswordField").classList.toggle("hidden", a !== "activate");
+  $("confirmPasswordField").classList.toggle("hidden", a !== "activate" && a !== "password");
   $("resetField").classList.toggle("hidden", a !== "reset");
   $("questionsResetFields").classList.toggle("hidden", a !== "reset-questions");
   $("lampField").classList.toggle("hidden", a !== "lamp");
   $("upgradeFields").classList.toggle("hidden", a !== "upgrade");
   $("passwordFields").classList.toggle("hidden", a === "lamp" || a === "reset" || a === "reset-questions" || a === "questions");
+  $("passwordLabel").textContent = a === "password" ? "Старый пароль" : (a === "activate" ? "Пароль активации" : "Пароль устройства");
+  $("confirmPasswordLabel").textContent = a === "password" ? "Новый пароль" : "Повтор пароля";
   $("confirmField").classList.toggle("hidden", a === "questions" || a === "lamp");
   $("actionSubmit").textContent = a === "questions" ? "Прочитать" : "Выполнить";
 }
@@ -520,6 +523,12 @@ async function submitAction(ev){
     if (password.length < 8){ showActionResult(false, "Пароль активации: 8–16 символов"); return; }
     if (password !== $("actionPassword2").value){ showActionResult(false, "Пароли не совпадают"); return; }
   }
+  if (action === "password"){
+    if (activeMacs.length > 1){ showActionResult(false, "Смена пароля — только для одного устройства"); return; }
+    const next = $("actionPassword2").value;
+    if (next.length < 8 || next.length > 16){ showActionResult(false, "Новый пароль: 8–16 символов"); return; }
+    if (next === password){ showActionResult(false, "Новый пароль совпадает со старым"); return; }
+  }
   if (action !== "questions" && action !== "lamp" && !$("actionConfirm").checked){
     showActionResult(false, "Поставьте подтверждение операции"); return;
   }
@@ -553,6 +562,9 @@ async function submitAction(ev){
   };
   if (action === "reset"){ payload.code = $("actionCode").value.trim(); payload.new_password = $("resetNewPassword").value; }
   if (action === "lamp") payload.lamp_on = $("lampOn").checked;
+  if (action === "password"){
+    payload.new_password = $("actionPassword2").value;
+  }
   if (action === "reset-questions"){
     payload.new_password = $("newPassword").value;
     payload.questions = [

@@ -258,6 +258,21 @@ PUT  /ISAPI/System/updateFirmware   → тело digicap.dav
 Authorization: Digest username=…, realm=…, nonce=…, uri=…, response=…
 ```
 
+### Смена пароля
+
+Оригинальный `SADP_SendSetUserPasswd` использует отдельный raw/pcap-путь,
+который не удалось подтвердить на живом устройстве. Для совместимости с
+текущими Hikvision добавлена смена пароля по штатному ISAPI:
+
+```
+PUT /ISAPI/Security/users/1
+Authorization: Digest username=admin, ... (старый пароль)
+<User version="2.0"><id>1</id><userName>admin</userName><password>NEW</password></User>
+```
+
+Успех — HTTP 200 и `<statusCode>1</statusCode>`; неверный старый пароль —
+HTTP 401. Пароль в URL не попадает, в лог не пишется.
+
 Реализован RFC 2617 `qop=auth` (MD5), потоковая отправка файла и разбор
 `<statusCode>`. На реальном `DS-N308/2P` проверено, что endpoint отвечает
 `401` и принимает Digest-заголовок; полная загрузка не выполнялась без

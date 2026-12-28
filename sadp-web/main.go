@@ -30,7 +30,7 @@ import (
 //go:embed web/index.html
 var webAssets embed.FS
 
-var version = "0.5.2"
+var version = "0.5.3"
 
 type server struct {
 	scanner *sadp.Scanner
@@ -508,11 +508,14 @@ func (s *server) runCLI(spec string) error {
 	if len(macs) == 0 {
 		return errors.New("mac or macs is required")
 	}
-	if req.Action == "upgrade" && len(macs) != 1 {
-		return errors.New("upgrade accepts exactly one device")
+	if (req.Action == "upgrade" || req.Action == "password") && len(macs) != 1 {
+		return errors.New("upgrade and password accept exactly one device")
 	}
 	if req.Action == "upgrade" && req.FilePath == "" {
 		return errors.New(`upgrade requires "file": an absolute path to digicap.dav`)
+	}
+	if req.Action == "password" && (len(req.Password) == 0 || len(req.NewPassword) < 8 || len(req.NewPassword) > 16) {
+		return errors.New("password change requires the old password and a new password of 8..16 characters")
 	}
 	snap := s.scanner.Snapshot()
 	results := make([]deviceActionResult, 0, len(macs))
@@ -690,6 +693,20 @@ func (s *server) executeAction(ctx context.Context, req deviceActionRequest, dev
 		return s.scanner.SecurityQuestions(ctx, dev)
 	case "lamp":
 		return s.scanner.Lamp(ctx, dev, req.LampOn)
+	case "password":
+		user := req.Username
+		if user == "" {
+			user = "admin"
+		}
+		res, err := hik.ChangePassword(ctx, dev.IP, dev.HTTPPort, user, req.Password, req.NewPassword)
+		if err != nil {
+			return nil, err
+		}
+		status := res.Status
+		if status == "" {
+			status = "success"
+		}
+		return &sadp.CommandReply{Type: "password", Status: status, Raw: res.Raw}, nil
 	}
 	return nil, errors.New("unknown action")
 }
@@ -747,6 +764,14 @@ func (s *server) apiDeviceAction(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "new password must be 8..16 characters"})
 			return
 		}
+	}
+	if req.Action == "password" && (len(req.Password) == 0 || len(req.NewPassword) < 8 || len(req.NewPassword) > 16) {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password change requires the old password and a new password of 8..16 characters"})
+		return
+	}
+	if req.Action == "password" && len(macs) != 1 {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password accepts exactly one device"})
+		return
 	}
 
 	devices := map[string]sadp.Device{}

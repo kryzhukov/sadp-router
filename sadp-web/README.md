@@ -26,8 +26,8 @@
 - Русский Web UI: таблица, фильтрация глазами по бейджам «видеорегистратор /
   домофон / устройство», раскрытие всех полей ответа, экспорт CSV/JSON.
 - Настройка устройства из UI: сеть (IPv4/IPv6, DHCP, HTTP/SDK-порты),
-  активация, сброс пароля по коду (с новым паролем), чтение контрольных вопросов
-  и сброс по трём вопросам. Для активации и сброса используется тот же
+  активация, смена пароля через ISAPI, сброс пароля по коду (с новым паролем),
+  чтение контрольных вопросов и сброс по трём вопросам. Для активации и сброса используется тот же
   RSA/AES-обмен, что в оригинальном SADP; для `update` — digest и `bSalt`-схема.
 - Подсветка/идентификация (`lamp`): `Action>open|close`.
 - Пакетные операции: выберите устройства чекбоксами и примените одну команду
@@ -62,17 +62,17 @@
 
 ## Готовые файлы
 
-Все файлы лежат в [`../dist`](../dist) (сборка версии `0.5.2`):
+Все файлы лежат в [`../dist`](../dist) (сборка версии `0.5.3`):
 
 | Файл | Что это |
 |---|---|
 | `sadp-web-linux-arm64` | статический ELF для `aarch64`, ~6.1 МБ |
 | `sadp-web-linux-mipsle` | статический ELF MIPS32 little-endian (softfloat), ~6.9 МБ |
-| `sadp-web_0.5.2_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
-| `sadp-web_0.5.2_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
-| `sadp-web_0.5.2_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
-| `sadp-web-entware-0.5.2.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
-| `sadp-web-0.5.2-src.tar.gz` | исходники и документация |
+| `sadp-web_0.5.3_aarch64-3.10.ipk` | пакет для Entware `aarch64-3.10` |
+| `sadp-web_0.5.3_mipsel-3.4.ipk` | пакет для Entware `mipsel-3.4` |
+| `sadp-web_0.5.3_mipselsf-3.4.ipk` | тот же softfloat-бинарник для `mipselsf-3.4` |
+| `sadp-web-entware-0.5.3.tar.gz` | установка без opkg: оба бинарника + `install.sh` |
+| `sadp-web-0.5.3-src.tar.gz` | исходники и документация |
 | `SHA256SUMS` | контрольные суммы |
 
 Почему два mipsel-пакета: один и тот же softfloat-бинарник подходит и для
@@ -90,7 +90,7 @@ uname -m
 opkg print-architecture | grep -E 'aarch64|mipsel'
 ```
 
-- `aarch64` → `sadp-web_0.5.2_aarch64-3.10.ipk`
+- `aarch64` → `sadp-web_0.5.3_aarch64-3.10.ipk`
 - `mipsel` → `mipsel-3.4` или `mipselsf-3.4` (смотрите вывод `opkg`)
 
 ### 2. Установить через opkg
@@ -98,7 +98,7 @@ opkg print-architecture | grep -E 'aarch64|mipsel'
 Скопируйте нужный `.ipk` на роутер, например в `/tmp`:
 
 ```sh
-opkg install /tmp/sadp-web_0.5.2_aarch64-3.10.ipk
+opkg install /tmp/sadp-web_0.5.3_aarch64-3.10.ipk
 /opt/etc/init.d/S99sadp-web start
 ```
 
@@ -125,7 +125,7 @@ http://<LAN-IP-роутера>:8088/
 
 ```sh
 mkdir -p /tmp/sadp-web
-tar -xzf sadp-web-entware-0.5.2.tar.gz -C /tmp/sadp-web --strip-components=1
+tar -xzf sadp-web-entware-0.5.3.tar.gz -C /tmp/sadp-web --strip-components=1
 cd /tmp/sadp-web
 sh install.sh
 ```
@@ -214,13 +214,15 @@ SADP_WEB_ARGS="-listen 0.0.0.0:8088 -debug"
 - `GET /api/export.csv` — CSV.
 - `GET /api/export.json` — JSON.
 - `POST /api/device/action` — одна операция для одного или нескольких MAC.
-  Тело: `{"action":"update|activate|reset|reset-questions|questions","mac":"...",
+  Тело: `{"action":"update|activate|password|reset|reset-questions|questions","mac":"...",
   "password":"...","confirm":"CONFIRM", ...}`. Для пакетной операции вместо
   `mac` передайте `macs:["...","..."]`. Для `update` — объект `update`
   (`ip`, `mask`, `gateway`, `dhcp`, `command_port`, `http_port`,
   `sdk_over_tls_port`, `ipv6`, `ipv6_gateway`, `ipv6_mask_len`); для `reset` —
   `code` и необязательный `new_password`; для `reset-questions` —
-  `new_password` и три пары `questions:[{"id":16,"answer":"..."}, ...]`.
+  `new_password` и три пары `questions:[{"id":16,"answer":"..."}, ...]`;
+  для `password` — `password` (старый) и `new_password` (8–16 символов),
+  только один MAC.
   `questions` и `lamp` — без подтверждения; `lamp` принимает `lamp_on`.
   Ответ содержит массив `results` с `ok`, `status`, `error` и исходным XML.
 - `POST /api/device/upgrade` — `multipart/form-data`: `mac`, `password`,
@@ -241,6 +243,10 @@ sadp-web -cli '{"action":"discover","seconds":6}' -iface br0
 
 # прочитать контрольные вопросы
 sadp-web -cli '{"action":"questions","mac":"BC:9B:5E:24:F6:E7","seconds":6}' -iface br0
+
+# сменить пароль через ISAPI
+sadp-web -cli '{"action":"password","mac":"MAC","password":"oldpass",
+  "new_password":"newpass12","confirm":"CONFIRM"}' -iface br0
 
 # подсветить устройство
 sadp-web -cli '{"action":"lamp","mac":"BC:9B:5E:24:F6:E7","lamp_on":true}' -iface br0
@@ -276,11 +282,11 @@ make packages
 
 ```sh
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.2' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.3' \
   -o ../dist/sadp-web-linux-arm64 .
 
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -trimpath -ldflags '-s -w -X main.version=0.5.2' \
+  go build -trimpath -ldflags '-s -w -X main.version=0.5.3' \
   -o ../dist/sadp-web-linux-mipsle .
 ```
 
@@ -329,9 +335,9 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
   подсети на время скана, если его ещё нет.
 - Поддерживаются XML-ответы `ProbeMatch`/`Probe`. Legacy-бинарные SADP v1
   уведомления не разбираются; для типового поиска DVR/камер этого достаточно.
-- Реализованы `update`, `activate`, `reset` по коду (с новым паролем),
-  `reset-questions`, `getsecurityquestion`, `lamp`, пакетные операции и
-  обновление прошивки через ISAPI.
+- Реализованы `update`, `activate`, смена пароля через ISAPI, `reset` по коду
+  (с новым паролем), `reset-questions`, `getsecurityquestion`, `lamp`, пакетные
+  операции и обновление прошивки через ISAPI.
 - Сервисные команды `SetMailBox`, `SetHCPlatform`, `EHomeEnable`, `GUIDReset`,
   `MailReset`, `selfCheck`, `diskLocate`, `ezvizUnbind` пока не выведены: их
   wire-формат не проверен на живых устройствах. Это не влияет на поиск, сеть,
@@ -345,6 +351,8 @@ Go 1.23 требует Linux kernel не ниже 3.2; актуальные Keen
   Особенность: DVR принимает команды только с `192.0.0.1` — того адреса, на
   который ответил на inquiry; утилита теперь сохраняет этот адрес на время
   команды.
+- Смена пароля через ISAPI проверена на реальном DVR до HTTP 401 с неверным
+  старым паролем; успешная смена не выполнялась без пароля DVR.
 - Обновление прошивки проверено до HTTP 401 на реальном DVR: Digest-заголовок
   и endpoint корректны, но полная загрузка требует пароля устройства и не
   выполнялась, чтобы не рисковать регистратором. Используйте только
