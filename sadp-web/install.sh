@@ -1,6 +1,7 @@
 #!/bin/sh
 # SADP Router one-command installer for Entware on Keenetic.
 #
+#   opkg update && opkg install curl
 #   curl -fsSL https://raw.githubusercontent.com/kryzhukov/sadp-router/master/install.sh | sh
 #
 # The script detects the Entware package architecture (aarch64-3.10,
@@ -36,6 +37,7 @@ usage() {
 SADP Router installer for Entware Keenetic
 
 Usage:
+  opkg update && opkg install curl
   curl -fsSL https://raw.githubusercontent.com/kryzhukov/sadp-router/master/install.sh | sh
   sh install.sh [--dry-run] [--uninstall]
 
@@ -111,7 +113,7 @@ echo "  package:      $URL"
 
 download() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fL --retry 2 --connect-timeout 15 -o "$PKG" "$URL"
+    curl -fsSL --retry 2 --connect-timeout 15 -o "$PKG" "$URL"
   elif command -v wget >/dev/null 2>&1; then
     wget -q -O "$PKG" "$URL"
   else
@@ -119,7 +121,7 @@ download() {
     echo "curl/wget not found, installing curl via opkg..."
     opkg update >/dev/null 2>&1 || true
     opkg install curl || die "cannot install curl"
-    curl -fL --retry 2 --connect-timeout 15 -o "$PKG" "$URL"
+    curl -fsSL --retry 2 --connect-timeout 15 -o "$PKG" "$URL"
   fi
 }
 

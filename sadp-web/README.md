@@ -108,11 +108,14 @@
 
 ### 1. Одна команда на роутере
 
-По SSH на Keenetic (Entware уже установлен):
+По SSH на Keenetic (Entware уже установлен) — **вся установка одной строкой**:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kryzhukov/sadp-router/master/install.sh | sh
+opkg update && opkg install curl && curl -fsSL https://raw.githubusercontent.com/kryzhukov/sadp-router/master/install.sh | sh
 ```
+
+`install.sh` лежит в GitHub и сам определяет архитектуру: `aarch64-3.10`,
+`mipsel-3.4` или `mipselsf-3.4`.
 
 Скрипт сам:
 
