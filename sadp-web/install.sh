@@ -2,7 +2,7 @@
 # SADP Router one-command installer for Entware on Keenetic.
 #
 #   opkg update && opkg install curl
-#   curl -fsSL https://raw.githubusercontent.com/kryzhukov/sadp-router/master/install.sh | sh
+#   curl -fsSL https://github.com/kryzhukov/sadp-router/releases/latest/download/install.sh | sh
 #
 # The script detects the Entware package architecture (aarch64-3.10,
 # mipsel-3.4 or mipselsf-3.4), downloads the matching .ipk from the latest
@@ -38,7 +38,7 @@ SADP Router installer for Entware Keenetic
 
 Usage:
   opkg update && opkg install curl
-  curl -fsSL https://raw.githubusercontent.com/kryzhukov/sadp-router/master/install.sh | sh
+  curl -fsSL https://github.com/kryzhukov/sadp-router/releases/latest/download/install.sh | sh
   sh install.sh [--dry-run] [--uninstall]
 
 The script selects aarch64-3.10, mipsel-3.4 or mipselsf-3.4 automatically,

@@ -111,7 +111,7 @@
 По SSH на Keenetic (Entware уже установлен) — **вся установка одной строкой**:
 
 ```sh
-opkg update && opkg install curl && curl -fsSL https://raw.githubusercontent.com/kryzhukov/sadp-router/master/install.sh | sh
+opkg update && opkg install curl && curl -fsSL https://github.com/kryzhukov/sadp-router/releases/latest/download/install.sh | sh
 ```
 
 `install.sh` лежит в GitHub и сам определяет архитектуру: `aarch64-3.10`,
@@ -128,7 +128,7 @@ opkg update && opkg install curl && curl -fsSL https://raw.githubusercontent.com
 Если не хочется запускать скачанный код сразу:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kryzhukov/sadp-router/master/install.sh -o /tmp/install-sadp.sh
+curl -fsSL https://github.com/kryzhukov/sadp-router/releases/latest/download/install.sh -o /tmp/install-sadp.sh
 sh /tmp/install-sadp.sh
 ```
 
